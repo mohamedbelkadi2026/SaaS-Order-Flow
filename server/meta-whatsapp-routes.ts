@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireAuth, requireAdmin } from './auth';
 import { pool } from './db';
 import { broadcastToStore } from './sse';
+import { metaDeliveryDiagnostics } from './meta-delivery-diagnostics';
 import { getMetaConnection, saveMetaConnection, sendMetaMessage, sendMetaFile, sendMetaOrderTemplate, flushMetaContent, checkMetaConnection, prepareMetaOrderTemplate, metaTemplateSetup, refreshPendingMetaTemplates } from './meta-whatsapp-service';
 import { validMetaSignature, metaGraph, metaPhone, metaIncomingText, nextMetaDeliveryStatus,
  metaInteractive, metaConnectionHealth, metaGraphVersion, MetaApiError } from './meta-whatsapp-core';
@@ -150,8 +151,12 @@ export function registerMetaWhatsappRoutes(app:Express){
     }
     for(const status of value.statuses || []){
      if(typeof status.id!=='string')continue;
-     await pool.query(`INSERT INTO meta_whatsapp_status_events(store_id,message_id,status,error_code)
-      VALUES($1,$2,$3,$4) ON CONFLICT(store_id,message_id,status) DO NOTHING`,[c.store_id,status.id,String(status.status),Number(status.errors?.[0]?.code)||null]);
+     const recorded=await pool.query(`INSERT INTO meta_whatsapp_status_events(store_id,message_id,status,error_code)
+      VALUES($1,$2,$3,$4) ON CONFLICT(store_id,message_id,status) DO NOTHING RETURNING id`,[c.store_id,status.id,String(status.status),Number(status.errors?.[0]?.code)||null]);
+     if(recorded.rowCount && status.status==='failed') {
+      console.warn('[META-DELIVERY-FAILED]',JSON.stringify({storeId:c.store_id,eventId:recorded.rows[0]?.id,
+       errors:metaDeliveryDiagnostics(status.errors)}));
+     }
     }
    }
    res.sendStatus(200);
