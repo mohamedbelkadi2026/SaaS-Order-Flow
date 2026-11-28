@@ -1216,6 +1216,7 @@ function AiConfirmationTab() {
     onSuccess: (saved, submitted) => {
       setLocalSettings((previous: any) => ({
         ...saved,
+        ...(submitted.aiModel !== undefined && previous ? { hasWhatsAppConnection: previous.hasWhatsAppConnection } : {}),
         ...(submitted.enabledProductIds === undefined && previous ? { enabledProductIds: previous.enabledProductIds } : {}),
         ...(submitted.systemPrompt === undefined && previous ? { systemPrompt: previous.systemPrompt } : {}),
       }));
