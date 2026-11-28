@@ -28,6 +28,10 @@ export async function runAiConfirmationBatch() {
         AND ${aiConversations.orderId} = ${orders.id})`,
       sql`NOT EXISTS (SELECT 1 FROM ${aiConversations} WHERE ${aiConversations.storeId} = ${orders.storeId}
         AND ${aiConversations.status} = 'active'
+        AND (coalesce(${aiConversations.isNewLead}, 0) = 1 OR EXISTS (
+          SELECT 1 FROM orders busy_order WHERE busy_order.id = ${aiConversations.orderId}
+            AND busy_order.store_id = ${aiConversations.storeId} AND busy_order.status = 'nouveau'
+        ))
         AND regexp_replace(regexp_replace(${aiConversations.customerPhone}, '[^0-9]', '', 'g'), '^0', '212') =
           regexp_replace(regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g'), '^0', '212'))`,
     )).orderBy(asc(orders.id)).limit(5);

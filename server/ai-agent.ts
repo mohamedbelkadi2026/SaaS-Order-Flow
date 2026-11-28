@@ -1066,6 +1066,12 @@ async function reserveAiOutreach(storeId: number, orderId: number, customerPhone
     }
     const [busy] = await tx.select({ id: aiConversations.id }).from(aiConversations).where(and(
       eq(aiConversations.storeId, storeId), eq(aiConversations.status, "active"),
+      // Deleted/completed order chats must not reserve a phone forever. Keep
+      // genuine sales leads and conversations for an existing Nouveau order.
+      sql`(coalesce(${aiConversations.isNewLead}, 0) = 1 OR EXISTS (
+        SELECT 1 FROM orders busy_order WHERE busy_order.id = ${aiConversations.orderId}
+          AND busy_order.store_id = ${aiConversations.storeId} AND busy_order.status = 'nouveau'
+      ))`,
       sql`regexp_replace(regexp_replace(${aiConversations.customerPhone}, '[^0-9]', '', 'g'), '^0', '212') = ${phoneKey}`,
     )).limit(1);
     if (busy) return null; // Keep the ongoing conversation; retry this order later.
