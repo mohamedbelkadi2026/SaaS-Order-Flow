@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS meta_whatsapp_content_queue (
  kind text NOT NULL, content text NOT NULL, dedupe_key text NOT NULL UNIQUE,
  state text NOT NULL DEFAULT 'pending', created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS media_id text;
+ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS media_mime text;
+ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS audio_context text;
+ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS audio_prompted_at timestamptz;
 CREATE TABLE IF NOT EXISTS meta_whatsapp_status_events (
  id bigserial PRIMARY KEY, store_id integer NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
  message_id text NOT NULL, status text NOT NULL, error_code integer, processed boolean NOT NULL DEFAULT false,
