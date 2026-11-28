@@ -1,4 +1,5 @@
 import { readSenditStatus } from "@shared/sendit-status";
+import { ozonShippingRejection, resolveOzonRejectedCity, verifiedOzonParcel } from "@shared/ozon-shipping";
 /**
  * carrier-service.ts
  * Real HTTP integration with Moroccan shipping carriers.
@@ -388,6 +389,8 @@ export interface CarrierShipInput {
   speedafCustomerCode?: string;
   // Ozon Express: settings JSONB object from carrierAccounts (contains ozonExpressCustomerId)
   ozonSettings?: Record<string, unknown>;
+  /** Bound refresh after an explicit Ozon City Not Active refusal to one attempt. */
+  ozonCityRefreshAttempted?: boolean;
 }
 
 export interface CarrierShipResult {
@@ -1903,6 +1906,48 @@ if (providerKey === 'nearya') {
           return { success: false, error: errMsg, carrierMessage: errMsg, httpStatus: ozonResp.status, rawResponse: ozonData, permanent: true };
         }
         if (/error/i.test(parcelResult)) {
+          const rejection = ozonShippingRejection(parcelMessage);
+          if (rejection === 'duplicate') {
+            const tracking = `TG-${input.orderNumber}`;
+            try {
+              // Read only: never generate another tracking number to bypass a
+              // duplicate. A timeout on the original send may have created it.
+              const lookup = new FormDataLib();
+              lookup.append('tracking-number', tracking);
+              const existing = await axios.post(ozonUrl.replace(/add-parcel$/, 'parcel-info'), lookup, {
+                headers: { ...lookup.getHeaders(), Accept: 'application/json' },
+                timeout: 15_000, httpsAgent: SSL_AGENT, validateStatus: () => true,
+              });
+              if (existing.status === 200 && verifiedOzonParcel(existing.data, tracking, input)) {
+                console.log(`[OZON-SHIP][#${input.orderNumber}] Existing parcel verified; linking without a second shipment`);
+                return { success: true, trackingNumber: tracking, httpStatus: existing.status,
+                  warning: 'Colis existant vérifié chez Ozon Express et rattaché à la commande. Aucun second colis créé.' };
+              }
+            } catch {
+              // Preserve the original refusal; a failed lookup is not a new send.
+            }
+            const error = `Ozon Express: Tracking Number Used Before — ce numéro de suivi existe déjà (${tracking}). Vérifiez ce colis dans le portail Ozon avant toute nouvelle expédition : ses coordonnées n'ont pas pu être vérifiées automatiquement.`;
+            return { success: false, error, carrierMessage: parcelMessage, httpStatus: ozonResp.status, permanent: true };
+          }
+          if (rejection === 'city') {
+            try {
+              // Only after an explicit refusal (no parcel created), refresh the
+              // public reference and retry one exact renamed/renumbered city.
+              const cities = !input.ozonCityRefreshAttempted && await axios.get('https://api.ozonexpress.ma/cities', {
+                headers: { Accept: 'application/json' }, timeout: 15_000,
+                httpsAgent: SSL_AGENT, validateStatus: () => true,
+              });
+              const replacement = cities && cities.status === 200
+                ? resolveOzonRejectedCity(cities.data, String(cityId), input.city) : null;
+              if (replacement) {
+                return shipOrderToCarrier(provider, creds, { ...input, cityId: replacement, ozonCityRefreshAttempted: true });
+              }
+            } catch {
+              // Never guess another city or carrier when the reference is unavailable.
+            }
+            const error = `Ozon Express: City Not Active — la ville « ${input.city} » (ID ${cityId}) n'est pas active. Synchronisez les villes Ozon puis choisissez la ville exacte dans la commande, ou contactez Ozon pour l'activer.`;
+            return { success: false, error, carrierMessage: parcelMessage, httpStatus: ozonResp.status, permanent: true };
+          }
           const errMsg = `Ozon Express: ${parcelMessage || parcelResult}`;
           console.error(`[OZON-SHIP][#${input.orderNumber}] ❌ ${errMsg}`);
           return { success: false, error: errMsg, carrierMessage: errMsg, httpStatus: ozonResp.status, rawResponse: ozonData, permanent: true };

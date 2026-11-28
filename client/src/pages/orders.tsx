@@ -1,4 +1,5 @@
 import { expressRelaisOrderStatusText } from "@shared/express-relais-status";
+import { ozonShippingRejection } from "@shared/ozon-shipping";
 import { senditOrderStatusText } from "@shared/sendit-status";
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -3509,8 +3510,8 @@ export default function Orders() {
           {shipProgress && !shipProgress.active && shipProgress.failed > 0 && shipProgress.results && (() => {
             const failures = shipProgress.results.filter(r => r.status === 'failed');
             const blacklisted        = failures.filter(r => r.error?.includes('blacklist') || r.error?.includes('liste noire') || r.error?.includes('🚫'));
-            const duplicates         = failures.filter(r => r.error?.includes('double') || r.error?.includes('existe déjà') || r.error?.includes('⚠️ Commande'));
-            const addressBad         = failures.filter(r => /adresse|ville/i.test(r.error || '') || r.error?.includes('📍'));
+            const duplicates         = failures.filter(r => r.error?.includes('double') || r.error?.includes('existe déjà') || r.error?.includes('⚠️ Commande') || (/ozonexpress/i.test(shipProgress.provider || '') && ozonShippingRejection(r.error || '') === 'duplicate'));
+            const addressBad         = failures.filter(r => /adresse|ville/i.test(r.error || '') || r.error?.includes('📍') || (/ozonexpress/i.test(shipProgress.provider || '') && ozonShippingRejection(r.error || '') === 'city'));
             const validationFailures = failures.filter(r => /Données manquantes|Destinataire.*obligatoire/i.test(r.error || ''));
             // Carrier codeApi 999 may have created a parcel before failing.
             // Always verify the parcel reference on the carrier portal first.
@@ -3551,6 +3552,11 @@ export default function Orders() {
                     <p className="text-xs font-bold text-orange-800 dark:text-orange-200 mb-1.5">
                       ⚠️ {duplicates.length} commande{duplicates.length > 1 ? 's' : ''} en double
                     </p>
+                    {/ozonexpress/i.test(shipProgress.provider || '') && (
+                      <p className="text-[10px] text-orange-800 mb-2">
+                        Le suivi existe déjà chez Ozon. Vérifiez le colis dans leur portail avant de réexpédier pour éviter un doublon.
+                      </p>
+                    )}
                     <ul className="space-y-0.5 max-h-28 overflow-y-auto">
                       {duplicates.map(r => (
                         <li key={r.orderId} className="text-[10px] text-orange-700 dark:text-orange-300" title={r.error}>
@@ -3670,6 +3676,7 @@ export default function Orders() {
               // Never offer blind retries for Express Relais: even HTTP 400/codeApi 999
               // may be ambiguous and would create duplicate COD shipments.
               !/express[\s_-]*relais/i.test(shipProgress?.provider || '') &&
+              !(/ozonexpress/i.test(shipProgress?.provider || '') && ozonShippingRejection(r.error || '') !== null) &&
               !/double|existe déjà|already exists/i.test(r.error || '') &&
               !/blacklist|liste noire/i.test(r.error || '') &&
               !/adresse|ville/i.test(r.error || '') &&
