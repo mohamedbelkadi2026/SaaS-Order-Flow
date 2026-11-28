@@ -5,7 +5,7 @@ import { requireAuth, requireAdmin } from './auth';
 import { pool } from './db';
 import { broadcastToStore } from './sse';
 import { metaDeliveryDiagnostics } from './meta-delivery-diagnostics';
-import { incomingAudio, processMetaAudioJob } from './meta-incoming-audio';
+import { incomingAudio, processMetaAudioJob, previewLatestMetaAudio, audioFailure } from './meta-incoming-audio';
 import { getMetaConnection, saveMetaConnection, sendMetaMessage, sendMetaFile, sendMetaOrderTemplate, flushMetaContent, checkMetaConnection, prepareMetaOrderTemplate, metaTemplateSetup, refreshPendingMetaTemplates } from './meta-whatsapp-service';
 import { validMetaSignature, metaGraph, metaPhone, metaIncomingText, nextMetaDeliveryStatus,
  metaInteractive, metaConnectionHealth, metaGraphVersion, MetaApiError } from './meta-whatsapp-core';
@@ -49,6 +49,16 @@ export function registerMetaWhatsappRoutes(app:Express){
  }));
  app.post('/api/automation/meta/check',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
   res.json({connectionHealth:await checkMetaConnection(req.user.storeId)});
+ }));
+ app.post('/api/automation/meta/audio-preview',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
+  const store=req.user.storeId,c=await getMetaConnection(store);
+  if(!c?.active)return res.status(400).json({message:'Connectez votre WhatsApp officiel avant ce test.'});
+  try {res.json(await previewLatestMetaAudio(store,c));}
+  catch(error){
+   const failure=audioFailure(error);
+   console.warn('[META-AUDIO-FAILED]',JSON.stringify({storeId:store,...failure}));
+   res.status(400).json({message:`Vocal non traité : ${failure.stage}${'status' in failure && failure.status ? ` (HTTP ${failure.status})` : ''}.`,...failure});
+  }
  }));
  app.post('/api/automation/meta/pilot-connect',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
   if(!ready() || !pilotAllowed(req.user.storeId))return res.status(403).json({message:'Le pilote Meta doit être activé pour ce compte par TajerGrow.'});

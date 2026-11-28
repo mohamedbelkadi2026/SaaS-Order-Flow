@@ -21,6 +21,7 @@ const OPENROUTER_HEADERS = {
 const DEFAULT_MODEL = "anthropic/claude-3.7-sonnet";
 
 export const AI_MODELS: Record<string, { label: string; provider: string }> = {
+  "google/gemini-3.1-flash-lite": { label: "Gemini 3.1 Flash Lite — Texte et compréhension audio", provider: "OpenRouter" },
   "anthropic/claude-3.7-sonnet":  { label: "Claude 3.7 Sonnet — NEW Hybrid Reasoning", provider: "OpenRouter" },
   "anthropic/claude-3.5-sonnet":  { label: "Claude 3.5 Sonnet — Best for Design",      provider: "OpenRouter" },
   "openai/gpt-4o":                { label: "GPT-4o — Best for Sales Copy",              provider: "OpenRouter" },
