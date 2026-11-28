@@ -5,6 +5,7 @@ import { requireAuth, requireAdmin } from './auth';
 import { pool } from './db';
 import { broadcastToStore } from './sse';
 import { metaDeliveryDiagnostics } from './meta-delivery-diagnostics';
+import { incomingAudio, processMetaAudioJob } from './meta-incoming-audio';
 import { getMetaConnection, saveMetaConnection, sendMetaMessage, sendMetaFile, sendMetaOrderTemplate, flushMetaContent, checkMetaConnection, prepareMetaOrderTemplate, metaTemplateSetup, refreshPendingMetaTemplates } from './meta-whatsapp-service';
 import { validMetaSignature, metaGraph, metaPhone, metaIncomingText, nextMetaDeliveryStatus,
  metaInteractive, metaConnectionHealth, metaGraphVersion, MetaApiError } from './meta-whatsapp-core';
@@ -148,6 +149,8 @@ export function registerMetaWhatsappRoutes(app:Express){
      await pool.query(`INSERT INTO meta_whatsapp_windows VALUES($1,$2,$3) ON CONFLICT(store_id,phone)
       DO UPDATE SET last_customer_message_at=greatest(meta_whatsapp_windows.last_customer_message_at,excluded.last_customer_message_at)`,[c.store_id,phone,new Date(Math.min(timestamp,Date.now()))]);
      if(body)await pool.query(`INSERT INTO meta_whatsapp_inbox(message_id,store_id,phone,body) VALUES($1,$2,$3,$4) ON CONFLICT(message_id) DO NOTHING`,[message.id,c.store_id,phone,body.slice(0,10000)]);
+     const audio=message.type==='audio'?incomingAudio(message):null;
+     if(audio)await pool.query(`INSERT INTO meta_whatsapp_inbox(message_id,store_id,phone,body,media_id,media_mime) VALUES($1,$2,$3,'[AUDIO]',$4,$5) ON CONFLICT(message_id) DO NOTHING`,[message.id,c.store_id,phone,audio.id,audio.mime]);
     }
     for(const status of value.statuses || []){
      if(typeof status.id!=='string')continue;
@@ -185,9 +188,13 @@ export async function processMetaJobs(){
   }
   const jobs=(await pool.query(`UPDATE meta_whatsapp_inbox SET state='processing',attempts=attempts+1,lease_until=now()+interval '10 minutes'
    WHERE message_id IN (SELECT message_id FROM meta_whatsapp_inbox WHERE state='pending' AND attempts<3 ORDER BY created_at LIMIT 5 FOR UPDATE SKIP LOCKED) RETURNING *`)).rows;
+  jobs.sort((a:any,b:any)=>new Date(a.created_at).getTime()-new Date(b.created_at).getTime());
   for(const job of jobs){
    try{
     const c=await getMetaConnection(job.store_id);if(!c?.active){await pool.query("UPDATE meta_whatsapp_inbox SET state='paused' WHERE message_id=$1",[job.message_id]);continue;}
+    const audioResult=await processMetaAudioJob(job,c);
+    if(audioResult.consumed)continue;
+    if(audioResult.body)job.body=audioResult.body;
     if(job.body==='إلغاء الطلب')await pool.query("UPDATE meta_whatsapp_content_queue SET state='cancelled' WHERE store_id=$1 AND phone=$2 AND state='pending'",[job.store_id,job.phone]);
     else await flushMetaContent(job.store_id,job.phone);
     const {handleIncomingMessage}=await import('./ai-agent');

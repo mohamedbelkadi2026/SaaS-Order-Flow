@@ -1,0 +1,138 @@
+import { createHash } from 'node:crypto';
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { pool } from './db';
+import { storage } from './storage';
+import { decrypt } from './crypto';
+import { metaGraph, metaPhone } from './meta-whatsapp-core';
+import { explicitConfirmation } from './ai-order-guards';
+import { sendMetaMessage, type MetaConnection } from './meta-whatsapp-service';
+
+const run = promisify(execFile);
+const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+const AUDIO_HELP = 'ما قدرتش نفهم التسجيل بوضوح دابا. عاود صيفط تسجيل قصير وواضح (أقل من 3 دقايق)، أو كتب لينا الرسالة باش نعاونك.';
+const audioMimes = new Set(['audio/ogg','audio/opus','audio/mpeg','audio/mp3','audio/mp4','audio/aac','audio/amr','audio/wav','audio/x-wav','audio/webm']);
+
+export function incomingAudio(message:any):{id:string;mime:string}|null {
+  if(message?.type !== 'audio' || !/^\d{5,25}$/.test(String(message.audio?.id || '')))return null;
+  const mime=String(message.audio?.mime_type || '').split(';')[0].trim().toLowerCase();
+  return audioMimes.has(mime) ? {id:String(message.audio.id),mime} : null;
+}
+
+export function metaAudioUrl(value:unknown):URL {
+  const url=new URL(String(value));
+  // Only the authenticated download host returned by Meta is allowed. Never
+  // follow redirects or forward a bearer token to a customer-supplied URL.
+  if(url.protocol!=='https:' || url.hostname!=='lookaside.fbsbx.com' || url.port || url.username || url.password)throw Error('Invalid Meta media host');
+  return url;
+}
+
+export async function limitedAudioBytes(response:Response):Promise<Buffer> {
+  if(!response.ok || Number(response.headers.get('content-length') || 0)>MAX_AUDIO_BYTES || !response.body)throw Error('Audio download rejected');
+  const reader=response.body.getReader(),chunks:Uint8Array[]=[];let size=0;
+  try {for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX_AUDIO_BYTES)throw Error('Audio too large');chunks.push(value);}}
+  catch(error){await reader.cancel().catch(()=>{});throw error;}
+  if(!size)throw Error('Empty audio');
+  return Buffer.concat(chunks);
+}
+
+export async function transcribeMetaAudio(connection:MetaConnection,mediaId:string,key:string):Promise<string> {
+  if(!/^\d{5,25}$/.test(mediaId) || !key.trim())throw Error('Audio configuration missing');
+  const token=decrypt(connection.token_cipher);
+  // Binding the media lookup to the connected sender prevents cross-store
+  // media IDs from being resolved using another account's credentials.
+  const metadata=await metaGraph(token,`${mediaId}?phone_number_id=${encodeURIComponent(connection.phone_number_id)}`);
+  const mime=String(metadata?.mime_type || '').split(';')[0].trim().toLowerCase();
+  if(String(metadata?.id)!==mediaId || !audioMimes.has(mime) || !Number.isSafeInteger(metadata.file_size) || metadata.file_size<=0 || metadata.file_size>MAX_AUDIO_BYTES)throw Error('Unsupported audio');
+  const response=await fetch(metaAudioUrl(metadata.url),{headers:{Authorization:`Bearer ${token}`},redirect:'error',signal:AbortSignal.timeout(20000)});
+  const bytes=await limitedAudioBytes(response);
+  if(metadata.sha256){const hash=createHash('sha256').update(bytes);const hex=hash.digest('hex');if(metadata.sha256!==hex && metadata.sha256!==Buffer.from(hex,'hex').toString('base64'))throw Error('Audio integrity failed');}
+  const dir=await mkdtemp(path.join(tmpdir(),'tajergrow-voice-'));
+  try {
+    const input=path.join(dir,'input'),output=path.join(dir,'voice.wav');
+    await writeFile(input,bytes,{mode:0o600});
+    const probe=await run('ffprobe',['-v','error','-protocol_whitelist','file,pipe','-show_entries','format=duration','-of','json',input],{timeout:10000,maxBuffer:65536});
+    const duration=Number(JSON.parse(probe.stdout).format?.duration);
+    if(!Number.isFinite(duration) || duration<=0 || duration>180)throw Error('Audio duration rejected');
+    await run('ffmpeg',['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe','-i',input,'-vn','-ac','1','-ar','16000','-c:a','pcm_s16le','-threads','1',output],{timeout:20000,maxBuffer:65536});
+    const wav=await readFile(output);if(wav.length>6*1024*1024)throw Error('Converted audio too large');
+    const result=await fetch('https://openrouter.ai/api/v1/audio/transcriptions',{
+      method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json','HTTP-Referer':'https://tajergrow.com','X-Title':'TajerGrow'},
+      body:JSON.stringify({model:'openai/whisper-1',input_audio:{data:wav.toString('base64'),format:'wav'},temperature:0,
+        prompt:'Moroccan Darija, Arabic and French. Order delivery details. Transcribe exactly; do not translate or invent names, numbers or addresses.'}),
+      signal:AbortSignal.timeout(45000),
+    });
+    if(!result.ok)throw Error('Transcription unavailable');
+    const data=await result.json();
+    const text=typeof data?.text==='string'?data.text.replace(/[\u0000-\u001f]/g,' ').trim():'';
+    if(text.length<2 || text.length>1500)throw Error('Unclear transcript');
+    return text;
+  } finally {await rm(dir,{recursive:true,force:true});}
+}
+
+async function contextKey(storeId:number,phone:string,connection:MetaConnection):Promise<string> {
+  const row=(await pool.query(`SELECT id,order_id,is_manual FROM ai_conversations WHERE store_id=$1
+    AND regexp_replace(regexp_replace(customer_phone,'[^0-9]','','g'),'^0','212')=$2
+    AND status IN ('active','confirmed','manual') ORDER BY id DESC LIMIT 1`,[storeId,metaPhone(phone)])).rows[0];
+  return JSON.stringify([connection.phone_number_id,row?.id ?? null,row?.order_id ?? null,row?.is_manual ?? 0]);
+}
+
+/** A transcript is untrusted recognition, not customer-approved order input.
+ * Preview it first; only a subsequent explicit text/button approval releases it
+ * to the normal order workflow, bound to the same store/phone/conversation. */
+export async function processMetaAudioJob(job:any,connection:MetaConnection):Promise<{consumed:boolean;body?:string}> {
+  if(connection.store_id!==job.store_id)throw Error('Audio store mismatch');
+  const finish=async(state='done')=>pool.query('UPDATE meta_whatsapp_inbox SET state=$1,lease_until=NULL WHERE message_id=$2 AND store_id=$3',[state,job.message_id,job.store_id]);
+  const reply=async(body:string)=>{
+    const ok=await sendMetaMessage(job.store_id,job.phone,{type:'text',text:{body}});
+    if(!ok)throw Error('Audio reply not accepted');
+  };
+  if(job.media_id){
+    try {
+      const settings=await storage.getAiSettings(job.store_id);
+      if(!settings?.enabled){await finish('paused');return {consumed:true};}
+      const context=await contextKey(job.store_id,job.phone,connection);
+      if(JSON.parse(context)[3]===1){await finish('paused');return {consumed:true};}
+      const key=settings.openrouterApiKey?.trim();if(!key)throw Error('Store transcription key missing');
+      const text=await transcribeMetaAudio(connection,job.media_id,key);
+      if(await contextKey(job.store_id,job.phone,connection)!==context){await finish('paused');return {consumed:true};}
+      // Invalidate an earlier unapproved voice note, never apply both later.
+      await pool.query("UPDATE meta_whatsapp_inbox SET state='superseded' WHERE store_id=$1 AND phone=$2 AND state='awaiting_audio_approval'",[job.store_id,job.phone]);
+      await reply(`سمعت فالتسجيل:\n«${text}»\nواش هادا هو اللي قصدتي؟ جاوب بنعم باش نعتمدو هاد الكلام، أو كتب لينا التصحيح. باقي ما تبدل وما تأكد حتى طلب بسبب هاد التسجيل.`);
+      await pool.query(`UPDATE meta_whatsapp_inbox SET body=$1,audio_context=$2,audio_prompted_at=now(),state='awaiting_audio_approval',lease_until=NULL WHERE message_id=$3 AND store_id=$4`,[text,context,job.message_id,job.store_id]);
+      const conv=JSON.parse(context);
+      await storage.createAiLog({storeId:job.store_id,orderId:conv[2],customerPhone:job.phone,role:'system',message:`[Audio — transcription à valider] ${text}`}).catch(()=>{});
+      return {consumed:true};
+    }catch{
+      await finish('audio_failed');
+      await reply(AUDIO_HELP).catch(()=>{});
+      console.warn('[META-AUDIO-FAILED]',JSON.stringify({storeId:job.store_id,stage:'recognition_or_preview'}));
+      return {consumed:true};
+    }
+  }
+  const pending=(await pool.query(`SELECT * FROM meta_whatsapp_inbox WHERE store_id=$1 AND phone=$2 AND state IN ('awaiting_audio_approval','audio_failed') ORDER BY created_at DESC LIMIT 1`,[job.store_id,job.phone])).rows[0];
+  if(!pending)return {consumed:false};
+  const reject=/^(?:لا|لا شكرا|non|no|ماشي هادا|ماشي هادشي)$/iu.test(String(job.body).trim());
+  const approval=explicitConfirmation(job.body);
+  if(approval){
+    const current=await contextKey(job.store_id,job.phone,connection);
+    const age=Date.now()-new Date(pending.audio_prompted_at).getTime();
+    if(pending.state!=='awaiting_audio_approval' || !Number.isFinite(age) || age>15*60*1000 || new Date(job.created_at).getTime()<new Date(pending.audio_prompted_at).getTime() || current!==pending.audio_context){
+      await pool.query("UPDATE meta_whatsapp_inbox SET state='expired' WHERE message_id=$1 AND store_id=$2 AND state IN ('awaiting_audio_approval','audio_failed')",[pending.message_id,job.store_id]);
+      await reply('فات وقت مراجعة التسجيل أو تبدلات المحادثة. عاود صيفط الرسالة أو كتبها باش نخدمو على الطلب الصحيح.');
+      await finish();return {consumed:true};
+    }
+    const claimed=await pool.query("UPDATE meta_whatsapp_inbox SET state='done' WHERE message_id=$1 AND store_id=$2 AND state='awaiting_audio_approval' RETURNING message_id",[pending.message_id,job.store_id]);
+    if(!claimed.rowCount){await finish();return {consumed:true};}
+    // Persist the approved text before processing; a crash is reviewed using
+    // the existing lease/uncertain rules, never automatically sent twice.
+    await pool.query('UPDATE meta_whatsapp_inbox SET body=$1 WHERE message_id=$2 AND store_id=$3',[pending.body,job.message_id,job.store_id]);
+    return {consumed:false,body:pending.body};
+  }
+  await pool.query("UPDATE meta_whatsapp_inbox SET state='superseded' WHERE message_id=$1 AND store_id=$2 AND state IN ('awaiting_audio_approval','audio_failed')",[pending.message_id,job.store_id]);
+  if(reject){await reply('واخا، ما اعتمدناش داك التسجيل. كتب لينا التصحيح أو عاود صيفط الصوت بوضوح.');await finish();return {consumed:true};}
+  return {consumed:false}; // A written correction follows the ordinary workflow.
+}
