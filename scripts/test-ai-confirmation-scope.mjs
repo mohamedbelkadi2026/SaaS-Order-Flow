@@ -15,7 +15,7 @@ const orders = pgTable('orders', { id: serial('id').primaryKey(), storeId: integ
 const products = pgTable('products', { id: serial('id').primaryKey(), storeId: integer('store_id') });
 const orderItems = pgTable('order_items', { id: serial('id').primaryKey(), orderId: integer('order_id'), productId: integer('product_id') });
 const aiSettings = pgTable('ai_settings', { storeId: integer('store_id').primaryKey(), scopeMode: text('scope_mode'), enabled: integer('enabled'), enabledProductIds: jsonb('enabled_product_ids'), systemPrompt: text('system_prompt'), greenApiInstanceId:text('green_api_instance_id'), greenApiApiToken:text('green_api_api_token'), openrouterApiKey:text('openrouter_api_key'), openaiApiKey:text('openai_api_key') });
-const aiConversations = pgTable('ai_conversations', { id: serial('id').primaryKey(), storeId: integer('store_id'), orderId: integer('order_id'), customerPhone: text('customer_phone'), customerName: text('customer_name'), status: text('status'), isManual: integer('is_manual'), conversationStep: integer('conversation_step') });
+const aiConversations = pgTable('ai_conversations', { id: serial('id').primaryKey(), storeId: integer('store_id'), orderId: integer('order_id'), customerPhone: text('customer_phone'), customerName: text('customer_name'), status: text('status'), isNewLead: integer('is_new_lead'), isManual: integer('is_manual'), conversationStep: integer('conversation_step') });
 const source = await read('server/ai-agent.ts');
 const triggerSource = source.slice(source.indexOf('async function reserveAiOutreach('), source.indexOf('/* ═════════', source.indexOf('export async function triggerAIForNewOrder(')));
 const jobSource = (await read('server/ai-confirmation-job.ts')).split('\n').filter(l => !l.startsWith('import ')).join('\n');
@@ -26,7 +26,7 @@ async function setup() {
     CREATE TABLE order_items(id serial PRIMARY KEY,order_id int,product_id int);
     CREATE TABLE meta_whatsapp_connections(store_id int,active boolean);
  CREATE TABLE ai_settings(store_id int PRIMARY KEY,scope_mode text,enabled int,enabled_product_ids jsonb,system_prompt text,green_api_instance_id text,green_api_api_token text,openrouter_api_key text,openai_api_key text);
-    CREATE TABLE ai_conversations(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text,status text,is_manual int,conversation_step int);`);
+    CREATE TABLE ai_conversations(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text,status text,is_new_lead int DEFAULT 0,is_manual int,conversation_step int);`);
   await pg.exec(await read('migrations/2026_10_28_ai_confirmation_candidates.sql'));
   const db = drizzle(pg), sent = [], logs = [], lockSql = [];
   const storage = {
@@ -143,6 +143,47 @@ test('active conversations are preserved across local/international phone format
     await t.batch();assert.equal(t.sent.length,2);
     assert.equal((await t.db.select().from(aiConversations).where(eq(aiConversations.orderId,next.id))).length,0);
   }finally{await t.pg.close();}
+});
+
+test('orphaned and completed order chats cannot block a new eligible order in either intake path', async () => {
+ for (const path of ['trigger', 'worker']) {
+  const t = await setup(); try {
+   await t.setting({});
+   const phone = '+212632595440';
+   const completed = await t.add({customerPhone: phone, status: 'confirme'});
+   const cancelled = await t.add({customerPhone: phone, status: 'annulé'});
+   const foreign = await t.add({customerPhone: phone, storeId: 92});
+   for (const orderId of [null, 999999, completed.id, cancelled.id, foreign.id]) {
+    await t.db.insert(aiConversations).values({storeId: 91, orderId, customerPhone: '0632595440', status: 'active'});
+   }
+   const next = await t.add({customerPhone: phone});
+   if (path === 'trigger') await t.trigger(91, next.id, phone, next.customerName);
+   else await t.batch();
+   assert.equal(t.sent.length, 1, path);
+   await t.batch();
+   assert.equal(t.sent.length, 1, 'no duplicate after reservation');
+   const conversations = await t.db.select().from(aiConversations);
+   assert.equal(conversations.length, 6, 'history retained');
+   assert.equal(conversations.at(-1).orderId, next.id);
+  } finally { await t.pg.close(); }
+ }
+});
+
+test('genuine active leads and existing Nouveau orders still reserve the phone', async () => {
+ for (const kind of ['lead', 'order']) {
+  const t = await setup(); try {
+   await t.setting({});
+   const phone = '+212632595440';
+   const old = kind === 'order' ? await t.add({customerPhone: phone}) : null;
+   await t.db.insert(aiConversations).values({storeId: 91, orderId: old?.id ?? null,
+    customerPhone: '0632595440', status: 'active', isNewLead: kind === 'lead' ? 1 : 0});
+   const next = await t.add({customerPhone: phone});
+   await t.trigger(91, next.id, phone, next.customerName);
+   await t.batch();
+   assert.equal(t.sent.length, 0, kind);
+   assert.equal((await t.db.select().from(aiConversations)).length, 1);
+  } finally { await t.pg.close(); }
+ }
 });
 
 test('excluded incoming replies stay visible in Live Chat and cannot confirm through an old active conversation', async () => {
