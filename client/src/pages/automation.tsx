@@ -1167,6 +1167,17 @@ function AiConfirmationTab() {
     queryFn: () => fetch("/api/automation/ai-logs", { credentials: "include" }).then(r => r.json()),
   });
 
+  const [audioPreview, setAudioPreview] = useState<{ transcript?: string; error?: string } | null>(null);
+  const audioPreviewMutation = useMutation({
+    mutationFn: async () => {
+      const response = await fetch("/api/automation/meta/audio-preview", { method: "POST", credentials: "include" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "Test audio impossible.");
+      return result;
+    },
+    onSuccess: result => setAudioPreview({ transcript: result.transcript }),
+    onError: (error: Error) => setAudioPreview({ error: error.message }),
+  });
   const [localSettings, setLocalSettings] = useState<any>(null);
   useEffect(() => {
     if (settings && !localSettings) {
@@ -1248,6 +1259,7 @@ function AiConfirmationTab() {
   const hasOrKey = s?.hasOpenRouterKey;
 
   const MODEL_OPTIONS = [
+    { value: "google/gemini-3.1-flash-lite", label: "Gemini 3.1 Flash Lite", badge: "Texte + compréhension audio", premium: false },
     { value: "openrouter/auto",              label: "Auto (OpenRouter)",  badge: "Décidé par ton compte OpenRouter", premium: false },
     { value: "anthropic/claude-3.7-sonnet", label: "Claude 3.7 Sonnet", badge: "★ Premium — Hybrid Reasoning", premium: true },
     { value: "anthropic/claude-3.5-sonnet", label: "Claude 3.5 Sonnet", badge: "Best for Design",               premium: false },
@@ -1375,9 +1387,9 @@ function AiConfirmationTab() {
                         key={opt.value}
                         type="button"
                         onClick={async () => {
+                          await saveSettingsMutation.mutateAsync({ aiModel: opt.value });
                           setSelectedModel(opt.value);
                           setShowModelDropdown(false);
-                          await saveSettingsMutation.mutateAsync({ ...s, aiModel: opt.value });
                           toast({ title: `Modèle changé : ${opt.label}` });
                         }}
                         className={cn("w-full flex items-center justify-between px-4 py-3 text-sm hover:bg-violet-50 transition-colors text-left", selectedModel === opt.value && "bg-violet-50")}
@@ -1401,6 +1413,18 @@ function AiConfirmationTab() {
                   </div>
                 )}
               </div>
+            </div>
+
+            <div className="rounded-xl border border-violet-100 bg-violet-50 p-3 space-y-1">
+              <p className="text-sm font-semibold text-violet-900">Messages vocaux des clients</p>
+              <p className="text-xs text-violet-700">WhatsApp officiel : Gemini 3.1 Flash Lite comprend les vocaux avec votre clé OpenRouter. Le client valide la transcription avant son traitement. Les réponses restent écrites.</p>
+              <p className="text-xs text-violet-700">Les modifications et confirmations suivent les mêmes règles que les messages écrits.</p>
+              <button type="button" disabled={!hasOrKey || audioPreviewMutation.isPending} onClick={() => { setAudioPreview(null); audioPreviewMutation.mutate(); }} className="text-xs font-semibold underline disabled:opacity-50 text-violet-800">
+                {audioPreviewMutation.isPending ? "Analyse du vocal…" : "Tester la compréhension du dernier vocal"}
+              </button>
+              <p className="text-[11px] text-violet-700">Analyse le dernier vocal reçu depuis 24 h. Aucun message envoyé, aucune commande modifiée. Consomme les crédits OpenRouter de votre compte.</p>
+              {audioPreview?.transcript && <p className="text-sm text-violet-900 whitespace-pre-wrap" dir="auto">{audioPreview.transcript}</p>}
+              {audioPreview?.error && <p className="text-xs text-red-700" role="alert">{audioPreview.error}</p>}
             </div>
 
             {/* Clear key */}

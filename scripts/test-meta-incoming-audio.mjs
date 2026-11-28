@@ -23,10 +23,10 @@ async function fixture(){
   sendMetaMessage:async(store,phone,payload)=>{sent.push({store,phone,payload});return !sendError;},
   promisify:()=>async(command,args)=>command==='ffprobe'?{stdout:JSON.stringify({format:{duration}})}:{stdout:''},execFile(){},
   mkdtemp:async()=>'/tmp/private-voice-test',writeFile:async()=>{},readFile:async()=>Buffer.from('converted wav'),rm:async p=>removed.push(p),tmpdir:()=>'/tmp',path:await import('node:path'),createHash,
-  fetch:async(url,options)=>{requests.push({url:String(url),options});if(String(url).includes('lookaside'))return new Response(audio);return providerError?new Response('',{status:403}):Response.json({text:transcript});},
+  fetch:async(url,options)=>{requests.push({url:String(url),options});if(String(url).includes('lookaside'))return new Response(audio);return providerError?new Response('',{status:403}):Response.json({status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text:transcript}]}]});},
   URL,Buffer,AbortSignal,Response,Date,console:{warn(){}},
  };
- const api=vm.runInNewContext(clean(source)+';({incomingAudio,metaAudioUrl,limitedAudioBytes,transcribeMetaAudio,processMetaAudioJob})',context);
+ const api=vm.runInNewContext(clean(source)+';({incomingAudio,metaAudioUrl,limitedAudioBytes,transcribeMetaAudio,processMetaAudioJob,geminiTranscript,audioFailure,previewLatestMetaAudio})',context);
  let seq=0;
  const job=async(body='',media=false,store=37,phone='212601687137')=>(await pool.query(`INSERT INTO meta_whatsapp_inbox(message_id,store_id,phone,body,media_id,media_mime) VALUES($1,$2,$3,$4,$5,$6) RETURNING *`,['msg-'+(++seq),store,phone,body,media?'999999':null,media?'audio/ogg':null])).rows[0];
  return {pg,pool,api,c,job,requests,sent,logs,settings,removed,context,setDuration:n=>duration=n,setTranscript:s=>transcript=s,setProviderError:b=>providerError=b,setSendError:b=>sendError=b};
@@ -45,7 +45,7 @@ test('audio is transcribed with the store keys and previewed; text approval rele
  assert.equal(f.sent.length,1);assert.match(f.sent[0].payload.text.body,/سمعت فالتسجيل/);assert.match(f.sent[0].payload.text.body,/باقي ما تبدل/);
  assert.equal((await f.pool.query('SELECT state FROM meta_whatsapp_inbox WHERE message_id=$1',[audio.message_id])).rows[0].state,'awaiting_audio_approval');
  assert.equal(f.requests[0].endpoint,'999999?phone_number_id=111111');assert.equal(f.requests[0].token,'store37-meta');
- const provider=f.requests.find(r=>r.url?.includes('openrouter'));assert.equal(provider.options.headers.Authorization,'Bearer store37-or-key');assert.equal(JSON.parse(provider.options.body).input_audio.format,'wav');
+ const provider=f.requests.find(r=>r.url?.includes('openrouter'));assert.equal(provider.options.headers.Authorization,'Bearer store37-or-key');const payload=JSON.parse(provider.options.body);assert.equal(provider.url,'https://openrouter.ai/api/v1/responses');assert.equal(payload.model,'google/gemini-3.1-flash-lite');assert.equal(payload.input[0].content[1].input_audio.format,'wav');assert.equal(payload.store,false);assert.match(payload.instructions,/never guess/);
  assert.equal(f.removed.length,1);
  const approval=await f.job('نعم');const result=await f.api.processMetaAudioJob(approval,f.c);assert.equal(result.body,'بغيت نبدل المدينة لكازا');assert.equal(result.consumed,false);
  const second=await f.job('نعم');assert.equal((await f.api.processMetaAudioJob(second,f.c)).body,undefined);
@@ -103,4 +103,36 @@ test('the production webhook durably stores voice metadata only after signature 
 test('a different connection cannot use the job store keys or send a preview',async()=>{const f=await fixture();try{
  await assert.rejects(f.api.processMetaAudioJob(await f.job('[AUDIO]',true),{...f.c,store_id:99}));
  assert.equal(f.requests.length,0);assert.equal(f.sent.length,0);
+ }finally{await f.pg.close();}});
+
+
+test('Gemini responses accept assistant text only and reject incomplete, failed and silent audio',async()=>{const f=await fixture();try{
+ const reply=text=>({status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text}]}]});
+ assert.equal(f.api.geminiTranscript(reply('أنا فكازا، الحي المحمدي')),'أنا فكازا، الحي المحمدي');
+ for(const data of [{status:'incomplete',output:reply('yes').output},{status:'failed',error:{message:'secret'}},reply('[NO_SPEECH]'),reply(''),reply('x'.repeat(1501)),{status:'completed',output:[{type:'reasoning',content:[{type:'output_text',text:'must not use reasoning'}]}]}])assert.throws(()=>f.api.geminiTranscript(data));
+ const unknown=f.api.audioFailure(new Error('Bearer secret-key https://private-media-url'));
+ assert.equal(JSON.stringify(unknown),'{"stage":"preview_or_storage"}');
+ f.setProviderError(true);
+ await assert.rejects(f.api.transcribeMetaAudio(f.c,'999999','store-key'),e=>{assert.equal(f.api.audioFailure(e).stage,'recognition_request');assert.equal(f.api.audioFailure(e).status,403);return true;});
+ }finally{await f.pg.close();}});
+
+
+test('the audio preview diagnoses the latest own voice without sending or consuming it',async()=>{const f=await fixture();try{
+ const audio=await f.job('[AUDIO]',true);
+ const before=(await f.pool.query('SELECT state FROM meta_whatsapp_inbox')).rows[0].state;
+ const result=await f.api.previewLatestMetaAudio(37,f.c);
+ assert.equal(result.transcript,'بغيت نبدل المدينة لكازا');assert.equal(result.model,'google/gemini-3.1-flash-lite');
+ assert.equal(f.sent.length,0);assert.equal(f.logs.length,0);
+ assert.equal((await f.pool.query('SELECT state FROM meta_whatsapp_inbox')).rows[0].state,before);
+ await assert.rejects(f.api.previewLatestMetaAudio(99,f.c));
+ await assert.rejects(f.api.previewLatestMetaAudio(99,{...f.c,store_id:99}),e=>{assert.equal(f.api.audioFailure(e).stage,'no_recent_audio');return true;});
+ await f.pg.exec("UPDATE meta_whatsapp_inbox SET created_at=now()-interval '25 hours'");
+ await assert.rejects(f.api.previewLatestMetaAudio(37,f.c),e=>{assert.equal(f.api.audioFailure(e).stage,'no_recent_audio');return true;});
+ }finally{await f.pg.close();}});
+
+test('provider and local diagnostics never include key, media URLs or raw error text',async()=>{const f=await fixture();try{
+ f.context.metaGraph=async()=>{throw Object.assign(new Error('secret-token https://private.example/audio'),{code:'ENOENT'});};
+ await assert.rejects(f.api.transcribeMetaAudio(f.c,'999999','secret-store-key'),e=>{
+  const diagnostic=JSON.stringify(f.api.audioFailure(e));assert.match(diagnostic,/media_metadata/);assert.match(diagnostic,/ENOENT/);assert.doesNotMatch(diagnostic,/secret|private/);return true;
+ });
  }finally{await f.pg.close();}});
