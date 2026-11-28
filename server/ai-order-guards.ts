@@ -9,7 +9,10 @@ export function mediaRequest(message:string):'image'|'video'|'audio'|null {
 export function explicitConfirmation(message:string):boolean {
  const s=norm(message);
  if(mediaRequest(message) || /[?؟]/.test(message) || new RegExp("(?:^| )(?:لا|ماشي|non|not|no|wach|واش|شنو|كيفاش|فين)(?: |$)","u").test(s))return false;
- return new RegExp("^(?:تأكيد الطلب|تاكيد الطلب|نعم|اه|آه|واخا|واخا اكد|صافي اكد|اكد الطلب|اكد ليا الطلب|oui|yes|ok|okay|ah|wakha|confirmer|confirm|je confirme|je confirme la commande|اوافق)(?: (?:شكرا|merci|svp))?$","u").test(s);
+ return new RegExp("^(?:تأكيد الطلب|تاكيد الطلب|نعم|اه|آه|واخا|واخا اكد|صافي اكد|اكد الطلب|اكد ليا الطلب|(?:صافي )?(?:غير )?(?:اكد|أكد|اكدلي|اكد ليا) (?:الطلب|الطلبية|طلبية|طلبيه|طلبلي)|oui|yes|ok|okay|ah|wakha|confirmer|confirm|je confirme|je confirme la commande|اوافق)(?: (?:شكرا|merci|svp))?$","u").test(s);
+}
+export function unverifiedConfirmationClaim(reply:string):boolean {
+ return /(?:تأكدات|تاكدات|(?:الطلب|طلبك|الكوموند|الطلبية).{0,25}(?:تأكد|تاكد)|تم تأكيد|commande.*confirm[eé])/i.test(reply);
 }
 export function explicitProductSwitch(message:string,target?:string|null):boolean {
  if(mediaRequest(message))return false;
