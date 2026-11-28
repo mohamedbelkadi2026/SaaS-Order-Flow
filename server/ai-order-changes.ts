@@ -39,35 +39,72 @@ export function requestedQuantity(message: string, lastQuestion = ''): number | 
 }
 const cityKey = (city: string) => {
   const key=normalize(city);
-  const aliases: Record<string,string>={تارودانت:'taroudant',اكادير:'agadir',اغادير:'agadir',كازا:'casablanca','الدار البيضاء':'casablanca',الرباط:'rabat',مراكش:'marrakech',طنجة:'tanger',فاس:'fes'};
+  const aliases: Record<string,string>={تارودانت:'taroudant',اكادير:'agadir',أكادير:'agadir',اغادير:'agadir',كازا:'casablanca',casa:'casablanca',kaza:'casablanca','الدار البيضاء':'casablanca',الرباط:'rabat',مراكش:'marrakech',طنجة:'tanger',فاس:'fes'};
   return aliases[key] || key;
 };
 export function cityChangeIntent(message:string):boolean {
   if(mediaRequest(message))return false;
   const text=normalize(message);
   if (/(?:كمية|quantit|qte|العنوان|adresse|address|الهاتف|phone|numero|الاسم|السمية|المقاس|taille|اللون)/i.test(text) && !/(?:مدينة|ville|city)/i.test(text))return false;
-  const explicit=/(?:بدل|نبدل|تغيير|غير المدينة|صيفطها|صيفط |سيفط|sift|sft|bdel|bdl|changer|modifier|envoyez|livrez|المدينة:|ville:|city:)/i.test(text);
+  const explicit=/(?:بدل|نبدل|تغيير|غير المدينة|صيفطها|صيفط |سيفط|sift|sft|bdel|bdl|changer|modifier|envoyez|livrez|المدينة:|ville:|city:|(?:انا|أنا) (?:كاين |كين |ساكن |ساكنة )?(?:ف|ب)|(?:بغيت|بغينا).*(?:توصل|livr))/i.test(text);
   return explicit && (!/(?:واش|wach|كتوصلو|katwsl|livrez vous)/i.test(text) || /(?:بدل|نبدل|تغيير|bdel|bdl|changer|modifier|ماشي|machi|pas a)/i.test(text));
 }
 export function requestedCity(message: string, current: string | null, cities: string[]): string | null {
   if(!cityChangeIntent(message))return null;
   const text=normalize(message);
   const candidates=new Map<string,string>();
-  for (const city of cities) {
+  const names=[...cities,...['كازا','casa','kaza','الدار البيضاء'].filter(()=>cities.some(c=>cityKey(c)==='casablanca'))];
+  for (const city of names) {
     const key=normalize(city), escaped=key.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
     const match=new RegExp(`(?:^| )(?:ل|ف|الى |a )?${escaped}(?= |$)`,'u').exec(text);
     if (!match) continue;
     const before=text.slice(0,match.index).trim();
     if (/(?:ماشي|machi|not|pas|pas a)$/.test(before)) continue;
     if (current && cityKey(city)===cityKey(current)) continue;
-    candidates.set(cityKey(city),city);
+    candidates.set(cityKey(city),cities.includes(city) ? city : (cities.find(c=>cityKey(c)===cityKey(city)) || city));
   }
   return candidates.size===1 ? Array.from(candidates.values())[0] : null;
 }
 
 type Change = { city?: string; quantity?: number; unitPrice?: number; offerTotal?: number };
-type State = { orderId?: number; pending?: {patch: Change; snapshot: string; prompt: string; createdAt: number}; unitPrice?: number; unitProductKey?: string; addressCheck?: boolean };
-const snapshot = (order: any, items: any[], product: any) => JSON.stringify({city:order.customerCity,address:order.customerAddress,total:order.totalPrice,status:order.status,items:items.map(i=>[i.id,i.productId,i.sku,i.variantInfo,i.quantity,i.price]),product:product && [product.id,product.description,product.descriptionDarija,product.whatsappDescription,product.sellingPrice,product.whatsappPrice]});
+type Delivery = {name:string|null;phone:string|null;city:string|null;address:string|null};
+type DeliveryReview = {fields:Delivery;snapshot:string;prompt:string;createdAt:number};
+type State = { orderId?: number; pending?: {patch: Change; snapshot: string; prompt: string; createdAt: number}; deliveryReview?:DeliveryReview; unitPrice?: number; unitProductKey?: string; addressCheck?: boolean };
+const snapshot = (order: any, items: any[], product: any) => JSON.stringify({name:order.customerName,phone:order.customerPhone,city:order.customerCity,address:order.customerAddress,total:order.totalPrice,status:order.status,items:items.map(i=>[i.id,i.productId,i.sku,i.variantInfo,i.quantity,i.price]),product:product && [product.id,product.description,product.descriptionDarija,product.whatsappDescription,product.sellingPrice,product.whatsappPrice]});
+
+/** Extract only literal labelled fields or the unambiguous name/phone/address
+ * layout used by customers. Model text can never populate these values. */
+export function deliveryDetails(message:string, collectingAddress=false):Partial<Delivery> {
+ const result:Partial<Delivery>={};
+ if(mediaRequest(message) || /[?؟]/.test(message) || message.length>600 || explicitConfirmation(message))return result;
+ const labels=/(?:^|[\n,،;])\s*(?:(?:بدل|صحح|modifier|changer)\s+)?(الاسم(?: الكامل)?|السمية|سميتي|nom|name|رقم الهاتف|الهاتف|رقمي|phone|telephone|العنوان(?: بالتفصيل)?|عنواني|adresse|address)\s*[:：=]\s*([^\n,،;]+)/giu;
+ for(const m of message.matchAll(labels)){
+  const key=/nom|name|الاسم|السمية|سميتي/i.test(m[1])?'name':/phone|telephone|الهاتف|رقمي/i.test(m[1])?'phone':'address';
+  result[key]=m[2].trim();
+ }
+ const numbers=[...message.matchAll(/(?:\+?212|00212|0)[67](?:[ .-]*\d){8}\b/g)];
+ if(numbers.length===1){
+  result.phone=numbers[0][0].replace(/[ .-]/g,'').replace(/^00212/,'212');
+  if(collectingAddress){
+   const before=message.slice(0,numbers[0].index).trim();
+   const after=message.slice(numbers[0].index!+numbers[0][0].length).trim();
+   if(!result.name && /^[\p{L}][\p{L}\s'-]{1,79}$/u.test(before) && !/(?:بغيت|بدل|الهاتف|رقمي)/.test(before))result.name=before;
+   if(!result.address && /^(?:الحي|حي|شارع|زنقة|درب|hay|rue|quartier)\s/iu.test(after))result.address=after;
+  }
+ }
+ if(collectingAddress && !result.address && numbers.length===0 && /^(?:الحي|حي|شارع|زنقة|درب|hay|rue|quartier)\s.{2,240}$/iu.test(message.trim()))result.address=message.trim();
+ if(result.name && (!/^[\p{L}][\p{L}\s'-]{1,79}$/u.test(result.name) || /(?:الحي|الهاتف|العنوان|بغيت)/.test(result.name)))delete result.name;
+ if(result.address && (result.address.length<5 || result.address.length>250))delete result.address;
+ if(result.phone){const n=result.phone.replace(/\D/g,'').replace(/^00212/,'212');result.phone=/^0[67]\d{8}$/.test(n)?'212'+n.slice(1):n;if(!/^212[67]\d{8}$/.test(result.phone))delete result.phone;}
+ return result;
+}
+
+const deliveryPrompt=(fields:Delivery,order:any,items:any[])=>{
+ const missing=[!fields.name?'الاسم الكامل':null,!fields.phone?'رقم الهاتف':null,!fields.city?'مدينة التوصيل':null,!fields.address?'العنوان: الحي والزنقة ورقم الدار':null].filter(Boolean);
+ if(missing.length)return `واخا${fields.city?`، التوصيل لـ ${fields.city}`:''}. باقي خاصنا ${missing.join(' و')}. نخليو باقي المعلومات المسجلة إلا ما بغيتيش تبدلها.`;
+ const label=items.map(i=>i.rawProductName).filter(Boolean).join('، ') || order.rawProductName || 'المنتج المسجل';
+ return `ها الملخص بالمعلومات اللي غادي نعتمدو:\nالاسم: ${fields.name}\nالهاتف: ${fields.phone}\nالمدينة: ${fields.city}\nالعنوان: ${fields.address}\nالمنتج: ${label}\nالكمية: ${items.reduce((n,i)=>n+i.quantity,0) || order.rawQuantity || 1}\nالمجموع: ${money(order.totalPrice)} — الدفع عند الاستلام.\nواش نأكدو الطلب بهاد المعلومات؟`;
+};
 const description = (product: any) => [product?.whatsappDescription,product?.descriptionDarija,product?.description].filter(Boolean).join('\n');
 const editable = (order: any) => ['nouveau','confirme'].includes(order.status) && !order.trackNumber;
 const no = (message: string) => new RegExp('^(?:لا|non|no|لا شكرا|خليها كيف كانت|ماتبدلش|ما تبدلش|بلا تغيير)$','u').test(normalize(message));
@@ -75,7 +112,7 @@ const no = (message: string) => new RegExp('^(?:لا|non|no|لا شكرا|خلي
 /** Handles commerce changes before the conversational model or confirmation shortcuts.
  * All values come from the current message/catalog, never model-generated fields.
  * Returns only after committing a pending proposal or a customer-approved mutation. */
-export async function handleOrderChange(database: any, storeId: number, conversationId: number, message: string, cities: string[], lastQuestion=''): Promise<{reply: string; changed?: boolean; attention?: boolean} | null> {
+export async function handleOrderChange(database: any, storeId: number, conversationId: number, message: string, cities: string[], lastQuestion=''): Promise<{reply: string; changed?: boolean; attention?: boolean;resumeConfirmation?:boolean} | null> {
   if (mediaRequest(message)) return null;
   return database.transaction(async (tx: any) => {
     const [conv]=await tx.select().from(aiConversations).where(and(eq(aiConversations.id,conversationId),eq(aiConversations.storeId,storeId))).for('update');
@@ -87,9 +124,36 @@ export async function handleOrderChange(database: any, storeId: number, conversa
     if(items.length && items[0].productId) [product]=await tx.select().from(products).where(and(eq(products.id,items[0].productId),eq(products.storeId,storeId),sql`${products.archivedAt} IS NULL`));
     const state: State=(conv.orderChangeState?.orderId===order.id ? conv.orderChangeState : {}) as State;
     const productKey=JSON.stringify([product?.id,items[0]?.sku,items[0]?.variantInfo]);
-    const review=async(reply:string)=>{await tx.update(aiConversations).set({needsAttention:1,orderChangeState:{...state,orderId:order.id,pending:undefined}}).where(eq(aiConversations.id,conv.id));return {reply,attention:true};};
+    const review=async(reply:string)=>{await tx.update(aiConversations).set({needsAttention:1,orderChangeState:{...state,orderId:order.id,pending:undefined,deliveryReview:undefined}}).where(eq(aiConversations.id,conv.id));return {reply,attention:true};};
     const city=requestedCity(message,order.customerCity,cities);
     const quantity=requestedQuantity(message,lastQuestion);
+    const details=deliveryDetails(message,!!state.deliveryReview || !!state.addressCheck);
+    const naturalCity=!!city && /(?:انا|أنا|توصل|livr)/i.test(normalize(message));
+    if(quantity===null && !state.pending && (state.deliveryReview || naturalCity || state.addressCheck || Object.keys(details).length>0)){
+      if(!editable(order))return review('هاد الطلب خرج من مرحلة التعديل. غادي يراجع الفريق المعلومات مع شركة التوصيل.');
+      const existing=state.deliveryReview;
+      if(existing && (Date.now()-existing.createdAt>30*60*1000 || existing.snapshot!==snapshot(order,items,product))){
+        await tx.update(aiConversations).set({orderChangeState:{...state,deliveryReview:undefined},needsAttention:1}).where(eq(aiConversations.id,conv.id));
+        return {reply:'معلومات الطلب تبدلات أو فات وقت المراجعة. خاصنا نراجعو المعلومات من جديد مع الفريق قبل التأكيد.',attention:true};
+      }
+      if(no(message)){await tx.update(aiConversations).set({orderChangeState:{...state,deliveryReview:undefined}}).where(eq(aiConversations.id,conv.id));return {reply:'واخا، ما طبقنا حتى تغيير على المعلومات المسجلة.'};}
+      const fields:Delivery={name:order.customerName || conv.customerName || null,phone:order.customerPhone || null,city:order.customerCity || null,address:state.addressCheck?null:order.customerAddress || null,...existing?.fields,...details};
+      if(city && cityKey(city)!==cityKey(fields.city || '')){fields.city=city;fields.address=details.address || null;}
+      const prompt=deliveryPrompt(fields,order,items);
+      const complete=!!(fields.name && fields.phone && fields.city && fields.address);
+      if(existing && complete && explicitConfirmation(message) && lastQuestion===existing.prompt && Object.keys(details).length===0 && !city){
+        const departure=await tx.select({id:stockMovements.id}).from(stockMovements).where(and(eq(stockMovements.storeId,storeId),eq(stockMovements.orderId,order.id),sql`${stockMovements.type} IN ('shipped','delivered')`)).limit(1);
+        if(departure.length)return review('الطلب خرج للتوصيل. غادي يراجع الفريق التعديل مع شركة التوصيل.');
+        const values:any={customerName:fields.name,customerPhone:fields.phone,customerCity:fields.city,customerAddress:fields.address,status:'nouveau',updatedAt:new Date()};
+        if(cityKey(order.customerCity || '')!==cityKey(fields.city!)){values.waselexCityId=null;values.nearyaRegionId=null;}
+        await tx.update(orders).set(values).where(and(eq(orders.id,order.id),eq(orders.storeId,storeId)));
+        await tx.update(aiConversations).set({customerName:fields.name,collectedName:fields.name,collectedPhone:fields.phone,collectedCity:fields.city,collectedAddress:fields.address,status:'active',confirmButtonsSent:0,confirmedAt:null,orderChangeState:{...state,deliveryReview:undefined,addressCheck:false}}).where(eq(aiConversations.id,conv.id));
+        await tx.execute(sql`INSERT INTO ai_order_change_audit(store_id,order_id,conversation_id,before_state,after_state) VALUES (${storeId},${order.id},${conv.id},${JSON.stringify({name:order.customerName,phone:order.customerPhone,city:order.customerCity,address:order.customerAddress,status:order.status})}::jsonb,${JSON.stringify(values)}::jsonb)`);
+        return {reply:'',changed:true,resumeConfirmation:true};
+      }
+      await tx.update(aiConversations).set({orderChangeState:{...state,orderId:order.id,deliveryReview:{fields,snapshot:snapshot(order,items,product),prompt,createdAt:existing?.createdAt ?? Date.now()}}}).where(eq(aiConversations.id,conv.id));
+      return {reply:prompt};
+    }
     const offers=quantityOffers(description(product));
     const askOffers=/(?:^| )(?:العروض|عرض|عروض|offres?|offers?)(?: |$)/i.test(normalize(message)) && quantity===null && !mediaRequest(message);
     const clear=async(extra: Partial<State>={}) => tx.update(aiConversations).set({orderChangeState:{...state,orderId:order.id,pending:undefined,...extra}}).where(eq(aiConversations.id,conv.id));

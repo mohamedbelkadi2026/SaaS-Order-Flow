@@ -30,7 +30,7 @@ test('current-message provenance, known city and explicit edit protect saved sit
  assert.equal(validatedDeliveryInfo('Hay Riad',{...fields,address:'Hay Riad'},fields,[],'شنو هو العنوان؟').address,'Hay Riad');
 });
 test('only an explicit customer confirmation authorizes confirmation; assistant claims and questions do not',()=>{
- for(const text of ['تأكيد الطلب','نعم','oui','je confirme','واخا'])assert.equal(explicitConfirmation(text),true,text);
+ for(const text of ['تأكيد الطلب','نعم','oui','je confirme','واخا','صافي غير أكد طلبية'])assert.equal(explicitConfirmation(text),true,text);
  for(const text of ['واش الطلب تأكد؟','لا ما تأكدش','واش كاين؟','صيفط ليا فيديو','not confirmed','الكوموند ديالك تأكدات ✅'])assert.equal(explicitConfirmation(text),false,text);
 });
 test('production intent and model decision paths enforce the guard rather than trust generated success text',async()=>{
@@ -39,7 +39,7 @@ test('production intent and model decision paths enforce the guard rather than t
  assert.equal(detectIntent('Sft liya tswira dyalo'),'image');assert.equal(detectIntent('Ou vidéo'),'video');assert.equal(detectIntent('واش نأكد؟'),null);
  const start=src.indexOf('      // A generated reply can never authorize'),end=src.indexOf('      // ── Detect early whether',start);
  const decision={isConfirmed:true,isCancelled:false};
- const out=vm.runInNewContext(stripTypeScriptTypes(src.slice(start,end)+';({decision,aiReply})',{mode:'transform'}),{...guards,decision,customerMessage:'شنو المدة؟',intent:null,aiReply:'الكوموند ديالك تأكدات ✅'});
+ const out=vm.runInNewContext(stripTypeScriptTypes(src.slice(start,end)+';({decision,aiReply})',{mode:'transform'}),{...guards,decision,customerMessage:'شنو المدة؟',intent:null,liveOrderStatus:"nouveau",aiReply:'الكوموند ديالك تأكدات ✅'});
  assert.equal(out.decision.isConfirmed,false);assert.doesNotMatch(out.aiReply,/تأكدات/);
  assert.ok(!src.includes('stepData.city = customerMessage.trim()'));
 });

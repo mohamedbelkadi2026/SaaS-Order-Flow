@@ -1,5 +1,5 @@
 import { handleOrderChange, orderOfferContext } from "./ai-order-changes";
-import {mediaRequest,explicitConfirmation,explicitProductSwitch,validatedDeliveryInfo} from './ai-order-guards';
+import {mediaRequest,explicitConfirmation,explicitProductSwitch,validatedDeliveryInfo,unverifiedConfirmationClaim} from './ai-order-guards';
 import {WASELEX_CITIES_SEED} from './seed-data/waselex-cities';
 import { aiSourceMatches, aiProductsMatch } from "@shared/ai-order-scope";
 import OpenAI from "openai";
@@ -835,18 +835,13 @@ Rules for the flags:
   confirming the order. Do not address them by an invented name, and do not write a confirmation message that
   states a specific name, city, address, or phone unless it was actually provided in this conversation.
 - Do NOT set is_confirmed=true until you have a real name, city, address, AND phone number for this order —
-  either already known from before, or collected from the customer in this conversation. If any is still missing when they
+  either already stored on this order, or explicitly collected from the customer. Reuse known order fields and ask ONLY for missing or changed fields. If any is still missing when they
   say "واخا"/"ok", ask for the missing piece(s) first instead of confirming.
-- When you ask for missing info (name/phone/city/address), ALWAYS use this exact structured format — one label
-  per line, so the customer's reply is easy to read back correctly — do not ask for several things in one
-  free-flowing sentence:
-  "عطيني المعلومات هادي، كل واحدة فسطر:
-
-  الاسم الكامل:
-  رقم الهاتف:
-  المدينة:
-  العنوان بالتفصيل (الحي/الشارع):"
-  (only include the lines for what's actually still missing — skip any already known.)`;
+- Ask one short natural question for the missing information. Do not ask for known name or phone again.
+- If the customer supplies several details in one message, keep them separate; never paste a whole sentence into a name/address.
+- Changes must be reviewed in a summary with the customer before confirmation.
+- NEVER claim an order is confirmed, saved, dispatched, or free to deliver based on your own prose.
+- Use 1-3 short Darija sentences, without unnecessary emojis or repeating greetings.`;
 
 /* ── Step-specific system prompts ────────────────────────────── */
 function buildStepPrompt(
@@ -997,9 +992,9 @@ ${isShipped
     return `${base}
 
 CURRENT TASK — Step 1/3: Get the customer's delivery city.
-- They just received our greeting asking for city
+- Check ORDER DETAILS first. If city is already known, do not ask for it again; ask only for another missing field or offer the existing summary.
 - If they gave a city: warmly acknowledge it then naturally move toward size/variant
-- If they asked about price: answer then ask city again
+- If they asked about price: give only the verified total and ask only for information still missing.
 - If they asked about quality/material: use the product knowledge above and reassure them confidently
 - NEVER ask for city AND size in the same message`;
   }
@@ -1020,7 +1015,7 @@ ${city ? `City confirmed: ${city}.` : ""}
   if (productLabel) summaryParts.push(`${productLabel}`);
   if (variant)       summaryParts.push(`مقاس ${variant}`);
   if (city)          summaryParts.push(`لـ ${city}`);
-  if (priceDh)       summaryParts.push(`${priceDh} (التوصيل مجاني 🚚)`);
+  if (priceDh)       summaryParts.push(priceDh);
 
   return `${base}
 
@@ -1028,10 +1023,10 @@ CURRENT TASK — Step 3/3: Get final confirmation.
 Order summary to present: ${summaryParts.length ? summaryParts.join("، ") : productLabel}
 
 - Summarize warmly: "صافي مرحبا، الطلبية ديالك: [summary]. واش نؤكد ليك؟"
-- If they say YES (واخا / صيفطوه / ok / مزيان / any positive): celebrate! "صافي مرحبا، الكوموند ديالك تأكدات ✅. غتخرج اليوم إن شاء الله وتوصلك من 24 لـ 48 ساعة. شكراً بزاف على ثقتك فينا! 🎉"
-- If they hesitate: emphasize free shipping + "قلب عاد خلص"
+- If they explicitly approve this order summary, set is_confirmed=true. The application must save the confirmation before any success acknowledgement.
+- If they hesitate: answer using verified product/order information only. Never invent free shipping, opening permission or a delivery date.
 - If they have questions: answer using product knowledge then re-confirm
-- Once confirmed say the success message then the conversation is DONE`;
+- Propose confirmation with is_confirmed=true only for an explicit customer approval. The application will save and verify the order; NEVER write a success claim yourself.`;
 }
 
 /* ── Recovery system prompt ──────────────────────────────────── */
@@ -1504,7 +1499,12 @@ export async function handleIncomingMessage(
       const lastQuestion = recent.filter(l => l.role === 'assistant' && !/^\[(IMAGE|VIDEO|AUDIO)\]/.test(l.message || '')).at(-1)?.message || '';
       const change = await handleOrderChange(db, storeId, conv.id, customerMessage,
         [...MOROCCAN_CITIES, ...WASELEX_CITIES_SEED.map(c => c[1])], lastQuestion);
-      if (change) {
+      if (change?.resumeConfirmation) {
+        // Re-read the fields committed after explicit approval of the latest
+        // summary. The existing confirmation path must succeed before replying.
+        conv = await storage.getAiConversation(conv.id);
+        if (!conv || conv.storeId !== storeId) throw new Error("Conversation unavailable after delivery update");
+      } else if (change) {
         await storage.createAiLog({storeId,orderId:conv.orderId,customerPhone,role:'assistant',message:change.reply});
         await storage.updateAiConversationLastMessage(conv.id,change.reply);
         broadcastToStore(storeId,'message',{conversationId:conv.id,role:'assistant',content:change.reply,ts:Date.now()});
@@ -1705,7 +1705,7 @@ export async function handleIncomingMessage(
 
     if (intent === "confirm" && conv.orderId) {
       // Only auto-confirm if order is still in "nouveau" state (not already confirmed)
-      if (liveOrderStatus === "nouveau" || liveOrderStatus === null) {
+      if (liveOrderStatus === "nouveau") {
         // Same safety gate as the JSON-based confirmation path below — never
         // confirm blind without a real name, city, address, and delivery
         // phone, either known already or collected during this conversation.
@@ -1730,7 +1730,7 @@ export async function handleIncomingMessage(
         if (!await storage.updateOrderStatus(conv.orderId, "confirme")) throw new Error("Order confirmation failed");
         await storage.updateAiConversationStatus(conv.id, "confirmed");
         await storage.updateConversationConfirmedAt(conv.id, confirmedAt);
-        const msg = `صافي مرحبا الكوموند ديالك تأكدات ✅ غتخرج اليوم إن شاء الله وتوصلك من 24 لـ 48 ساعة. شكراً بزاف على ثقتك فينا 🎉🚀`;
+        const msg = `تأكد الطلب ديالك بالمعلومات اللي راجعنا ✅ شكراً على ثقتك فينا. غادي نعلموك بتقدم التوصيل.`;
         await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "assistant", message: msg });
         await storage.updateAiConversationLastMessage(conv.id, msg);
         const convAgeMs = confirmedAt.getTime() - new Date(conv.createdAt!).getTime();
@@ -1892,7 +1892,7 @@ export async function handleIncomingMessage(
       // A generated reply can never authorize a business mutation.
       decision.isConfirmed = explicitConfirmation(customerMessage) && decision.isConfirmed;
       decision.isCancelled = intent === "cancel" && decision.isCancelled;
-      if (!decision.isConfirmed && /(?:تأكدات|تم تأكيد|commande.*confirm[eé])/i.test(aiReply)) {
+      if (!decision.isConfirmed && liveOrderStatus !== "confirme" && unverifiedConfirmationClaim(aiReply)) {
         aiReply = "الطلب باقي ما تأكدش. واش بغيتي نأكدو ليك ولا عندك شي سؤال عليه؟";
       }
 
@@ -1994,7 +1994,7 @@ export async function handleIncomingMessage(
         }
       }
 
-      if (decision.isConfirmed) aiReply = "صافي مرحبا الكوموند ديالك تأكدات ✅ غتخرج اليوم إن شاء الله وتوصلك من 24 لـ 48 ساعة. شكراً بزاف على ثقتك فينا 🎉🚀";
+      if (decision.isConfirmed) aiReply = "تأكد الطلب ديالك بالمعلومات اللي راجعنا ✅ شكراً على ثقتك فينا. غادي نعلموك بتقدم التوصيل.";
 
       // ── Customer asked about a DIFFERENT product than the current context ──
       // The AI has no real data about any product outside the conversation's
