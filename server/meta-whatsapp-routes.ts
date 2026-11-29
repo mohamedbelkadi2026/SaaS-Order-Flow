@@ -1,3 +1,4 @@
+import {sendMetaVoiceReply,VOICE_TEST_TEXT} from './meta-voice-reply';
 import type { Express } from 'express';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -42,13 +43,20 @@ export function registerMetaWhatsappRoutes(app:Express){
   const messages=(await pool.query(`SELECT id,phone,kind,status,error_code,created_at,updated_at FROM meta_whatsapp_messages
     WHERE store_id=$1 ORDER BY id DESC LIMIT 30`,[store])).rows;
   const queue=(await pool.query(`SELECT state,count(*)::int AS count FROM meta_whatsapp_content_queue WHERE store_id=$1 GROUP BY state`,[store])).rows;
-  res.json({configured:!!c,active:!!c?.active,displayPhone:c?.display_phone || '',wabaId:c?.waba_id || '',phoneNumberId:c?.phone_number_id || '',
+  res.json({voiceReplies:!!c?.voice_replies,configured:!!c,active:!!c?.active,displayPhone:c?.display_phone || '',wabaId:c?.waba_id || '',phoneNumberId:c?.phone_number_id || '',
    connectionHealth:metaConnectionHealth(c),template:metaTemplateSetup(c),appReady:ready(),pilotAllowed:pilotAllowed(store),embeddedReady:!!embeddedSignupConfig(store),
    appId:process.env.META_APP_ID || '',graphVersion:metaGraphVersion(),
    webhookUrl:`${new URL(process.env.PUBLIC_APP_URL || 'https://www.tajergrow.com').origin}/api/meta/whatsapp/webhook`,messages,queue});
  }));
  app.post('/api/automation/meta/check',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
   res.json({connectionHealth:await checkMetaConnection(req.user.storeId)});
+ }));
+ app.post('/api/automation/meta/voice-replies',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
+  const {enabled}=z.object({enabled:z.boolean()}).parse(req.body);
+  const c=await getMetaConnection(req.user.storeId);
+  if(!c?.active)return res.status(400).json({message:'Connectez votre WhatsApp officiel avant de choisir les réponses vocales.'});
+  await pool.query('UPDATE meta_whatsapp_connections SET voice_replies=$1 WHERE store_id=$2',[enabled,req.user.storeId]);
+  res.json({voiceReplies:enabled});
  }));
  app.post('/api/automation/meta/audio-preview',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
   const store=req.user.storeId,c=await getMetaConnection(store);
@@ -78,13 +86,14 @@ export function registerMetaWhatsappRoutes(app:Express){
   res.json({provider:'green'});
  }));
  app.post('/api/automation/meta/test',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
-  const input=z.object({phone:z.string().min(8).max(30),type:z.enum(['text','buttons','image','audio','video','template']),url:z.string().max(2048).optional(),consent:z.literal(true)}).parse(req.body);
+  const input=z.object({phone:z.string().min(8).max(30),type:z.enum(['text','buttons','image','audio','voice','video','template']),url:z.string().max(2048).optional(),consent:z.literal(true)}).parse(req.body);
   const phone=metaPhone(input.phone),store=req.user.storeId,outcome:{error?:string;uncertain?:boolean;messageId?:string}={};
   const connection=await getMetaConnection(store);
   if(connection?.display_phone && phone===metaPhone(connection.display_phone))return res.status(400).json({message:'Choisissez un autre numéro pour recevoir le test : le numéro connecté est l’expéditeur.'});
   await pool.query(`INSERT INTO meta_whatsapp_consents(store_id,phone,source) VALUES($1,$2,'owner_test_consent') ON CONFLICT(store_id,phone) DO NOTHING`,[store,phone]);
   let accepted=false;
   if(input.type==='template')accepted=await sendMetaOrderTemplate(store,phone,['TajerGrow','اختبار',phone,'مدينة الاختبار','عنوان الاختبار','منتج تجريبي','1','199'],outcome);
+  else if(input.type==='voice')accepted=await sendMetaVoiceReply(store,phone,VOICE_TEST_TEXT,outcome);
   else if(input.type==='text')accepted=await sendMetaMessage(store,phone,{type:'text',text:{body:'السلام عليكم، هادي رسالة اختبار الربط الرسمي ديال TajerGrow.'}},outcome);
   else if(input.type==='buttons')accepted=await sendMetaMessage(store,phone,metaInteractive('هاد الأزرار للتجربة: تأكيد الطلب، تعديل المعلومات أو إلغاء الطلب.'),outcome);
   else if(input.url){
@@ -208,7 +217,7 @@ export async function processMetaJobs(){
     if(job.body==='إلغاء الطلب')await pool.query("UPDATE meta_whatsapp_content_queue SET state='cancelled' WHERE store_id=$1 AND phone=$2 AND state='pending'",[job.store_id,job.phone]);
     else await flushMetaContent(job.store_id,job.phone);
     const {handleIncomingMessage}=await import('./ai-agent');
-    await handleIncomingMessage(job.store_id,job.phone,job.body);
+    await handleIncomingMessage(job.store_id,job.phone,job.body,audioResult.voiceReply===true);
     await pool.query("UPDATE meta_whatsapp_inbox SET state='done',lease_until=NULL WHERE message_id=$1",[job.message_id]);
    }catch{
     // Unknown send outcomes must be reviewed rather than automatically duplicated.

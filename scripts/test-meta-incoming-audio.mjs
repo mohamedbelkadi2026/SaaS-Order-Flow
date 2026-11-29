@@ -20,6 +20,7 @@ async function fixture(){
  const context={...guards,pool,storage:{getAiSettings:async id=>{assert.equal(id,37);return settings;},createAiLog:async l=>logs.push(l)},
   decrypt:t=>t,metaPhone:p=>p.replace(/\D/g,'').replace(/^0/,'212'),
   metaGraph:async(token,endpoint)=>{requests.push({token,endpoint});return {id:'999999',url:'https://lookaside.fbsbx.com/whatsapp/media',mime_type:'audio/ogg',file_size:audio.length,sha256:createHash('sha256').update(audio).digest('hex')};},
+  sendMetaVoiceReply:async()=>false,
   sendMetaMessage:async(store,phone,payload)=>{sent.push({store,phone,payload});return !sendError;},
   promisify:()=>async(command,args)=>command==='ffprobe'?{stdout:JSON.stringify({format:{duration}})}:{stdout:''},execFile(){},
   mkdtemp:async()=>'/tmp/private-voice-test',writeFile:async()=>{},readFile:async()=>Buffer.from('converted wav'),rm:async p=>removed.push(p),tmpdir:()=>'/tmp',path:await import('node:path'),createHash,
