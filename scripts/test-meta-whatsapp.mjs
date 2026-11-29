@@ -108,7 +108,7 @@ test('Cloud API isolation, 24-hour window, acknowledgement, failures, upload own
  const env={META_APP_ID:'123456',META_APP_SECRET:'secret',META_WEBHOOK_VERIFY_TOKEN:'verify',ENCRYPTION_KEY:'test-key',DATA_DIR:disk};
  const context={...core,...media,broadcastToStore(){},metaGraph:graph,pool,encrypt:x=>'encrypted:'+x,decrypt:x=>x.replace('encrypted:',''),process:{env,cwd:()=>disk},path,Date,URLSearchParams,
   readFile,stat:(await import('node:fs/promises')).stat,createHash,URL,FormData,Blob,Buffer,console};
- const service=vm.runInNewContext(clean(await read('server/meta-whatsapp-service.ts'))+'\n({getMetaConnection,saveMetaConnection,checkMetaConnection,sendMetaMessage,sendMetaOrderTemplate,sendMetaFile,queueMetaContent,flushMetaContent,metaTemplateSetup,prepareMetaOrderTemplate,refreshPendingMetaTemplates})',context);
+ const service=vm.runInNewContext(clean(await read('server/meta-whatsapp-service.ts'))+'\n({getMetaConnection,metaInboxPaused,metaWindowOpen,saveMetaConnection,checkMetaConnection,sendMetaMessage,sendMetaOrderTemplate,sendMetaFile,queueMetaContent,flushMetaContent,metaTemplateSetup,prepareMetaOrderTemplate,refreshPendingMetaTemplates})',context);
  await service.saveMetaConnection(91,'999991','111111','token-91');await service.saveMetaConnection(92,'999992','222222','token-92');
  const sendsBeforeCheck=requests.filter(r=>r.endpoint.endsWith('/messages')).length;
  assert.equal((await service.checkMetaConnection(91)).state,'verified');
@@ -166,7 +166,8 @@ test('Cloud API isolation, 24-hour window, acknowledgement, failures, upload own
 
  // Mount real route code with a disabled worker, then exercise signed ingress.
  const mounted=new Map();const app={get:(url,...handlers)=>mounted.set('GET '+url,handlers.at(-1)),post:(url,...handlers)=>mounted.set('POST '+url,handlers.at(-1))};
- const routeContext={...context,...service,z,randomBytes,requireAuth(){},requireAdmin(){},broadcastToStore(){},setInterval:()=>({unref(){}})};
+ const inboxApi=vm.runInNewContext(clean(await read('server/meta-whatsapp-inbox.ts'))+'\n({recordMetaInboxMessage})',{...context,...service});
+ const routeContext={...context,...service,...inboxApi,registerMetaInboxRoutes(){},z,randomBytes,requireAuth(){},requireAdmin(){},broadcastToStore(){},setInterval:()=>({unref(){}})};
  const routes=vm.runInNewContext(clean(await read('server/meta-whatsapp-routes.ts'))+'\n({registerMetaWhatsappRoutes})',routeContext);routes.registerMetaWhatsappRoutes(app);
  // A test must target a different number, without adding consent or sending.
  const selfTest=mounted.get('POST /api/automation/meta/test');let selfStatus=200,selfBody;

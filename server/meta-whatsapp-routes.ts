@@ -7,6 +7,8 @@ import { pool } from './db';
 import { broadcastToStore } from './sse';
 import { metaDeliveryDiagnostics } from './meta-delivery-diagnostics';
 import { incomingAudio, processMetaAudioJob, previewLatestMetaAudio, audioFailure } from './meta-incoming-audio';
+import {registerMetaInboxRoutes,recordMetaInboxMessage} from './meta-whatsapp-inbox';
+import {metaInboxPaused} from './meta-whatsapp-service';
 import { getMetaConnection, saveMetaConnection, sendMetaMessage, sendMetaFile, sendMetaOrderTemplate, flushMetaContent, checkMetaConnection, prepareMetaOrderTemplate, metaTemplateSetup, refreshPendingMetaTemplates } from './meta-whatsapp-service';
 import { validMetaSignature, metaGraph, metaPhone, metaIncomingText, nextMetaDeliveryStatus,
  metaInteractive, metaConnectionHealth, metaGraphVersion, MetaApiError } from './meta-whatsapp-core';
@@ -38,6 +40,7 @@ const safe=(fn:(req:any,res:any)=>Promise<any>)=>async(req:any,res:any)=>{
 };
 let workerStarted=false,workerBusy=false;
 export function registerMetaWhatsappRoutes(app:Express){
+ registerMetaInboxRoutes(app,sameOrigin);
  app.get('/api/automation/meta/status',requireAuth,requireAdmin,safe(async(req,res)=>{
   const store=req.user.storeId,c=await getMetaConnection(store);
   const messages=(await pool.query(`SELECT id,phone,kind,status,error_code,created_at,updated_at FROM meta_whatsapp_messages
@@ -167,9 +170,8 @@ export function registerMetaWhatsappRoutes(app:Express){
      if(!Number.isFinite(timestamp) || timestamp>Date.now()+60000 || timestamp< Date.now()-30*24*3600000)continue;
      await pool.query(`INSERT INTO meta_whatsapp_windows VALUES($1,$2,$3) ON CONFLICT(store_id,phone)
       DO UPDATE SET last_customer_message_at=greatest(meta_whatsapp_windows.last_customer_message_at,excluded.last_customer_message_at)`,[c.store_id,phone,new Date(Math.min(timestamp,Date.now()))]);
-     if(body)await pool.query(`INSERT INTO meta_whatsapp_inbox(message_id,store_id,phone,body) VALUES($1,$2,$3,$4) ON CONFLICT(message_id) DO NOTHING`,[message.id,c.store_id,phone,body.slice(0,10000)]);
      const audio=message.type==='audio'?incomingAudio(message):null;
-     if(audio)await pool.query(`INSERT INTO meta_whatsapp_inbox(message_id,store_id,phone,body,media_id,media_mime) VALUES($1,$2,$3,'[AUDIO]',$4,$5) ON CONFLICT(message_id) DO NOTHING`,[message.id,c.store_id,phone,audio.id,audio.mime]);
+     await recordMetaInboxMessage(c,message,body,audio,Array.isArray(value.contacts)?value.contacts:[]);
     }
     for(const status of value.statuses || []){
      if(typeof status.id!=='string')continue;
@@ -211,6 +213,7 @@ export async function processMetaJobs(){
   for(const job of jobs){
    try{
     const c=await getMetaConnection(job.store_id);if(!c?.active){await pool.query("UPDATE meta_whatsapp_inbox SET state='paused' WHERE message_id=$1",[job.message_id]);continue;}
+    if(await metaInboxPaused(job.store_id,job.phone)){await pool.query("UPDATE meta_whatsapp_inbox SET state='done',lease_until=NULL WHERE message_id=$1",[job.message_id]);continue;}
     const audioResult=await processMetaAudioJob(job,c);
     if(audioResult.consumed)continue;
     if(audioResult.body)job.body=audioResult.body;
