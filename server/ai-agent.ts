@@ -586,6 +586,24 @@ function parseAIDecision(raw: string): AIDecision {
 }
 
 /* ── WhatsApp message queue (per-store rate limiter) ─────────── */
+const VOICE_DARIJA_STYLE = `VOICE REPLY STYLE — this turn came from a Moroccan customer's voice note:
+- Answer the actual question directly, in everyday Moroccan Darija, as a short WhatsApp voice note. Do not introduce or repeat a transcription.
+- Use Moroccan wording: شنو، واش، دابا، ديالك، بغيت، نقدر، غادي، ما كاينش. Avoid MSA wording such as ماذا، هل، الآن، سوف، أستطيع، يرجى، شكراً لتواصلكم.
+- Keep the reply warm and brief, with natural spoken phrasing; no headings, lists, emojis, scripted introductions or reading-out-loud framing.
+- Preserve every verified name, number, price, quantity and address. All existing order review and confirmation rules still apply.
+- Do not pretend to be a human; answer honestly if asked about your identity.`;
+
+/** A voice turn has one delivery: audio when enabled, text only on a definite
+ * synthesis/send failure. Never duplicate an accepted or uncertain voice send. */
+async function deliverWhatsAppReply(storeId:number,phone:string,message:string,voiceReply=false):Promise<boolean> {
+  if (voiceReply) {
+    const outcome = { uncertain:false, suppressTextFallback:false };
+    if (await sendMetaVoiceReply(storeId,phone,message,outcome)) return true;
+    if (outcome.uncertain || outcome.suppressTextFallback) return false;
+  }
+  return sendWhatsAppMessage(phone,message,storeId);
+}
+
 const waQueue = new Map<number, Array<{ phone: string; message: string; voiceReply: boolean }>>();
 const waProcessing = new Set<number>();
 
@@ -603,8 +621,7 @@ async function processWaQueue(storeId: number): Promise<void> {
   while (queue.length > 0) {
     const item = queue.shift()!;
     if (await storeCanAutoConfirm(storeId)) {
-      const accepted = await sendWhatsAppMessage(item.phone, item.message, storeId);
-      if (accepted && item.voiceReply) await sendMetaVoiceReply(storeId, item.phone, item.message);
+      await deliverWhatsAppReply(storeId,item.phone,item.message,item.voiceReply);
     }
     if (queue.length > 0) {
       await new Promise(r => setTimeout(r, 10000));
@@ -1638,8 +1655,7 @@ export async function handleIncomingMessage(
 
     if (["بغيت نعدل معلومات الطلب", "تعديل المعلومات"].includes(customerMessage.trim())) {
       const message = "مرحبا، شنو هي المعلومات اللي بغيتي تبدل فالطلب؟ صيفط لينا المعلومة الصحيحة.";
-      const ok = await sendWhatsAppMessage(customerPhone, message, storeId);
-      if (ok && voiceReply) await sendMetaVoiceReply(storeId,customerPhone,message);
+      const ok = await deliverWhatsAppReply(storeId,customerPhone,message,voiceReply);
       await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: ok ? "assistant" : "system", message: ok ? message : "Échec d'envoi de la demande de modification." });
       return;
     }
@@ -1866,7 +1882,7 @@ export async function handleIncomingMessage(
         : await storage.getAiLogs(storeId, undefined, conv.id);
       const verifiedOffers = conv.orderId ? await orderOfferContext(db,storeId,conv.orderId) : '';
       const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
-        { role: "system", content: `${systemPrompt}\n\n${verifiedOffers}` },
+        { role: "system", content: `${systemPrompt}\n\n${verifiedOffers}${voiceReply ? `\n\n${VOICE_DARIJA_STYLE}` : ''}` },
         ...recentLogs
           .filter(l => l.message && l.message.trim().length > 0)
           .slice(-14)
