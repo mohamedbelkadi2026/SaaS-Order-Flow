@@ -43,6 +43,18 @@ ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS media_id text;
 ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS media_mime text;
 ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS audio_context text;
 ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS audio_prompted_at timestamptz;
+ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'text';
+ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS sender_name text;
+ALTER TABLE meta_whatsapp_messages ADD COLUMN IF NOT EXISTS body text;
+ALTER TABLE meta_whatsapp_messages ADD COLUMN IF NOT EXISTS media_id text;
+ALTER TABLE meta_whatsapp_messages ADD COLUMN IF NOT EXISTS request_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS meta_whatsapp_manual_request ON meta_whatsapp_messages(store_id,request_key) WHERE request_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS meta_whatsapp_inbox_phone ON meta_whatsapp_inbox(store_id,phone,created_at DESC);
+CREATE INDEX IF NOT EXISTS meta_whatsapp_messages_phone ON meta_whatsapp_messages(store_id,phone,created_at DESC);
+CREATE TABLE IF NOT EXISTS meta_whatsapp_threads (
+ store_id integer NOT NULL REFERENCES stores(id) ON DELETE CASCADE, phone text NOT NULL,
+ last_read_at timestamptz, manual_until timestamptz, PRIMARY KEY(store_id,phone)
+);
 CREATE TABLE IF NOT EXISTS meta_whatsapp_status_events (
  id bigserial PRIMARY KEY, store_id integer NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
  message_id text NOT NULL, status text NOT NULL, error_code integer, processed boolean NOT NULL DEFAULT false,

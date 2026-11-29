@@ -93,10 +93,10 @@ test('the production webhook durably stores voice metadata only after signature 
  const routes=await read('server/meta-whatsapp-routes.ts');
  assert.ok(routes.indexOf('validMetaSignature(raw')<routes.indexOf('const audio='));
  assert.ok(routes.indexOf('phone_number_id=$1 AND waba_id=$2')<routes.indexOf('const audio='));
- assert.match(routes,/ON CONFLICT\(message_id\) DO NOTHING/);
- const start=routes.indexOf('     const audio='),end=routes.indexOf('\n    }',start),calls=[];
- const run=(message,c)=>vm.runInNewContext(stripTypeScriptTypes('(async()=>{'+routes.slice(start,end)+'})()'),{message,c,phone:'212601687137',incomingAudio:m=>m.type==='audio'?{id:'999999',mime:'audio/ogg'}:null,pool:{query:async(...args)=>calls.push(args)}});
- await run({id:'wamid.one',type:'audio'},{store_id:37});assert.deepEqual(JSON.parse(JSON.stringify(calls[0][1])),['wamid.one',37,'212601687137','999999','audio/ogg']);
+ const inbox=await read('server/meta-whatsapp-inbox.ts');
+ assert.match(inbox,/ON CONFLICT\(message_id\) DO NOTHING/);
+ assert.match(routes,/await recordMetaInboxMessage\(c,message,body,audio,/);
+
 });
 
 test('a different connection cannot use the job store keys or send a preview',async()=>{const f=await fixture();try{

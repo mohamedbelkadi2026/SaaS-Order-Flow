@@ -1,3 +1,4 @@
+import MetaWhatsappInbox from '@/components/meta-whatsapp-inbox';
 import MetaWhatsappConnection from "@/components/meta-whatsapp-connection";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -2442,13 +2443,14 @@ function MediaUploadRow({ label, icon, url, busy, accept, preview, onPick, onRem
    TAB 4 — LIVE MONITORING
 ════════════════════════════════════════════════════════════════ */
 function LiveMonitoringTab() {
-  const [mode, setMode] = useState<"whatsapp" | "ai">("whatsapp");
+  const [mode, setMode] = useState<"messages" | "whatsapp" | "ai">("messages");
   return <div className="space-y-4">
-    <div className="flex gap-2">
-      <button type="button" onClick={() => setMode("whatsapp")} className={cn("flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold", mode === "whatsapp" ? "bg-emerald-600 text-white" : "bg-white text-zinc-600")}><MessageCircle className="h-4 w-4" />Mon WhatsApp</button>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" onClick={() => setMode("messages")} className={cn("flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold", mode === "messages" ? "bg-emerald-700 text-white" : "bg-white text-zinc-600")}><MessageCircle className="h-4 w-4" />Messages WhatsApp</button>
+      <button type="button" onClick={() => setMode("whatsapp")} className={cn("flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold", mode === "whatsapp" ? "bg-emerald-600 text-white" : "bg-white text-zinc-600")}><MessageCircle className="h-4 w-4" />Mon WhatsApp (Green API)</button>
       <button type="button" onClick={() => setMode("ai")} className={cn("rounded-xl border px-4 py-2 text-sm font-semibold", mode === "ai" ? "bg-indigo-900 text-white" : "bg-white text-zinc-600")}>Conversations IA</button>
     </div>
-    {mode === "whatsapp" ? <WhatsappInbox /> : <AiLiveMonitoringTab />}
+    {mode === "messages" ? <MetaWhatsappInbox /> : mode === "whatsapp" ? <WhatsappInbox /> : <AiLiveMonitoringTab />}
   </div>;
 }
 
