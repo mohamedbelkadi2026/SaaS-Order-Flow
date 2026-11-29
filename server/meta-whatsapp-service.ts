@@ -7,7 +7,7 @@ import {prepareMetaMedia,MetaMediaError} from './meta-media';
 import { encrypt, decrypt } from './crypto';
 import { metaGraph, metaPhone, MetaApiError, metaTemplate, usableMetaOrderTemplate, metaTokenMetadata, metaConnectionHealth, META_ORDER_TEMPLATE_BODY, META_ORDER_BUTTONS } from './meta-whatsapp-core';
 
-export interface MetaConnection {store_id:number;waba_id:string;phone_number_id:string;display_phone:string;token_cipher:string;active:boolean;template_name:string;template_language:string;template_status?:string;template_checked_at?:string|null;template_error?:string|null;token_valid?:boolean|null;token_checked_at?:string|null;token_expires_at?:string|null;data_access_expires_at?:string|null;}
+export interface MetaConnection {voice_replies?:boolean;store_id:number;waba_id:string;phone_number_id:string;display_phone:string;token_cipher:string;active:boolean;template_name:string;template_language:string;template_status?:string;template_checked_at?:string|null;template_error?:string|null;token_valid?:boolean|null;token_checked_at?:string|null;token_expires_at?:string|null;data_access_expires_at?:string|null;}
 export interface MetaOutcome {error?:string;uncertain?:boolean;messageId?:string;}
 export async function getMetaConnection(storeId:number):Promise<MetaConnection|null> {
  if (!Number.isSafeInteger(storeId) || storeId<=0) throw new Error('Magasin invalide.');

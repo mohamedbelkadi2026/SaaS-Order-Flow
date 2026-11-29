@@ -1,3 +1,4 @@
+import {sendMetaVoiceReply} from './meta-voice-reply';
 import { createHash } from 'node:crypto';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -136,12 +137,13 @@ async function contextKey(storeId:number,phone:string,connection:MetaConnection)
 /** A transcript is untrusted recognition, not customer-approved order input.
  * Preview it first; only a subsequent explicit text/button approval releases it
  * to the normal order workflow, bound to the same store/phone/conversation. */
-export async function processMetaAudioJob(job:any,connection:MetaConnection):Promise<{consumed:boolean;body?:string}> {
+export async function processMetaAudioJob(job:any,connection:MetaConnection):Promise<{consumed:boolean;body?:string;voiceReply?:boolean}> {
   if(connection.store_id!==job.store_id)throw Error('Audio store mismatch');
   const finish=async(state='done')=>pool.query('UPDATE meta_whatsapp_inbox SET state=$1,lease_until=NULL WHERE message_id=$2 AND store_id=$3',[state,job.message_id,job.store_id]);
   const reply=async(body:string)=>{
     const ok=await sendMetaMessage(job.store_id,job.phone,{type:'text',text:{body}});
     if(!ok)throw Error('Audio reply not accepted');
+    if(job.media_id)await sendMetaVoiceReply(job.store_id,job.phone,body);
   };
   if(job.media_id){
     try {
@@ -185,7 +187,7 @@ export async function processMetaAudioJob(job:any,connection:MetaConnection):Pro
     // Persist the approved text before processing; a crash is reviewed using
     // the existing lease/uncertain rules, never automatically sent twice.
     await pool.query('UPDATE meta_whatsapp_inbox SET body=$1 WHERE message_id=$2 AND store_id=$3',[pending.body,job.message_id,job.store_id]);
-    return {consumed:false,body:pending.body};
+    return {consumed:false,body:pending.body,voiceReply:true};
   }
   await pool.query("UPDATE meta_whatsapp_inbox SET state='superseded' WHERE message_id=$1 AND store_id=$2 AND state IN ('awaiting_audio_approval','audio_failed')",[pending.message_id,job.store_id]);
   if(reject){await reply('واخا، ما اعتمدناش داك التسجيل. كتب لينا التصحيح أو عاود صيفط الصوت بوضوح.');await finish();return {consumed:true};}

@@ -1,3 +1,4 @@
+import {sendMetaVoiceReply} from './meta-voice-reply';
 import { handleOrderChange, orderOfferContext } from "./ai-order-changes";
 import {mediaRequest,explicitConfirmation,explicitProductSwitch,validatedDeliveryInfo,unverifiedConfirmationClaim} from './ai-order-guards';
 import {WASELEX_CITIES_SEED} from './seed-data/waselex-cities';
@@ -585,12 +586,12 @@ function parseAIDecision(raw: string): AIDecision {
 }
 
 /* ── WhatsApp message queue (per-store rate limiter) ─────────── */
-const waQueue = new Map<number, Array<{ phone: string; message: string }>>();
+const waQueue = new Map<number, Array<{ phone: string; message: string; voiceReply: boolean }>>();
 const waProcessing = new Set<number>();
 
-export async function queueWhatsApp(storeId: number, phone: string, message: string): Promise<void> {
+export async function queueWhatsApp(storeId: number, phone: string, message: string, voiceReply = false): Promise<void> {
   if (!waQueue.has(storeId)) waQueue.set(storeId, []);
-  waQueue.get(storeId)!.push({ phone, message });
+  waQueue.get(storeId)!.push({ phone, message, voiceReply });
   if (!waProcessing.has(storeId)) {
     processWaQueue(storeId).catch(console.error);
   }
@@ -602,7 +603,8 @@ async function processWaQueue(storeId: number): Promise<void> {
   while (queue.length > 0) {
     const item = queue.shift()!;
     if (await storeCanAutoConfirm(storeId)) {
-      await sendWhatsAppMessage(item.phone, item.message, storeId);
+      const accepted = await sendWhatsAppMessage(item.phone, item.message, storeId);
+      if (accepted && item.voiceReply) await sendMetaVoiceReply(storeId, item.phone, item.message);
     }
     if (queue.length > 0) {
       await new Promise(r => setTimeout(r, 10000));
@@ -1243,7 +1245,9 @@ export async function handleIncomingMessage(
   storeId: number,
   customerPhone: string,
   customerMessage: string,
+  voiceReply = false,
 ): Promise<void> {
+  const queueReply = (store:number, phone:string, text:string) => queueWhatsApp(store,phone,text,voiceReply);
   // ── ALWAYS log + show incoming messages in Live Chat, regardless of AI key ──
   // The AI key check only blocks the AI reply, NOT the message visibility.
   console.log(`[INCOMING MESSAGE]: "${customerMessage.substring(0, 100)}" | from: ${customerPhone} | store: ${storeId}`);
@@ -1300,7 +1304,7 @@ export async function handleIncomingMessage(
           await storage.createAiLog({ storeId, orderId: recentOrder.id, customerPhone, role: "assistant", message: cancelledMsg });
           await storage.updateAiConversationLastMessage(cancelConv.id, cancelledMsg);
           broadcastToStore(storeId, "message", { conversationId: cancelConv.id, role: "assistant", content: cancelledMsg, ts: Date.now() });
-          await queueWhatsApp(storeId, customerPhone, cancelledMsg);
+          await queueReply(storeId, customerPhone, cancelledMsg);
           console.log(`[AI] Replied to cancelled-order customer ${customerPhone} — no new conv opened`);
           return;
         }
@@ -1390,7 +1394,7 @@ export async function handleIncomingMessage(
 
           await storage.createAiLog({ storeId, orderId: minimalOrder.id, customerPhone, role: "user", message: customerMessage });
           const askProductMsg = "السلام عليكم! 😊 على أي منتوج بغيتي معلومات؟ عطيني سميتو باش نعاونوك.";
-          await queueWhatsApp(storeId, customerPhone, askProductMsg);
+          await queueReply(storeId, customerPhone, askProductMsg);
           await storage.createAiLog({ storeId, orderId: minimalOrder.id, customerPhone, role: "assistant", message: askProductMsg });
           await storage.updateAiConversationLastMessage(askConv.id, askProductMsg);
           broadcastToStore(storeId, "message", { conversationId: askConv.id, role: "assistant", content: askProductMsg, ts: Date.now() });
@@ -1436,7 +1440,7 @@ export async function handleIncomingMessage(
         const priceLine = priceDh > 0 ? `💰 الثمن: ${priceDh} درهم` : "";
         const descWithPrice = [matchedProduct.whatsappDescription, priceLine].filter(Boolean).join("\n\n");
         if (descWithPrice) {
-          await queueWhatsApp(storeId, customerPhone, descWithPrice);
+          await queueReply(storeId, customerPhone, descWithPrice);
           await storage.createAiLog({ storeId, orderId: newOrder.id, customerPhone, role: "assistant", message: descWithPrice });
         }
         for (const url of coldLeadAudios) {
@@ -1447,7 +1451,7 @@ export async function handleIncomingMessage(
         }
 
         const introMsg = "واش بغيتي نأكدو ليك الطلب؟ عطيني المعلومات ديالك بهاد الترتيب، كل واحدة فسطر:\n\nالاسم الكامل: \nرقم الهاتف: \nالمدينة: \nالعنوان بالتفصيل (الحي/الشارع): \n\n🙏";
-        await queueWhatsApp(storeId, customerPhone, introMsg);
+        await queueReply(storeId, customerPhone, introMsg);
         await storage.createAiLog({ storeId, orderId: newOrder.id, customerPhone, role: "assistant", message: introMsg });
         await storage.updateAiConversationLastMessage(newConv.id, introMsg);
         broadcastToStore(storeId, "message", { conversationId: newConv.id, role: "assistant", content: introMsg, ts: Date.now() });
@@ -1511,7 +1515,7 @@ export async function handleIncomingMessage(
         broadcastToStore(storeId,'message',{conversationId:conv.id,role:'assistant',content:change.reply,ts:Date.now()});
         if(change.attention) broadcastToStore(storeId,'needs_attention',{conversationId:conv.id,customerPhone,trigger:'Order change needs review',ts:Date.now()});
         if(change.changed) broadcastToStore(storeId,'ORDER_STATUS_UPDATED',{conversationId:conv.id,orderId:conv.orderId,status:'nouveau',ts:Date.now()});
-        await queueWhatsApp(storeId,customerPhone,change.reply);
+        await queueReply(storeId,customerPhone,change.reply);
         return;
       }
     }
@@ -1584,7 +1588,7 @@ export async function handleIncomingMessage(
         console.log(`[AI] Friend-order request detected — created NEW order #${newFriendOrder.id} for "${friendProductName}", conv ${conv.id} switched to it`);
 
         const friendIntroMsg = `مزيان خويا! غادي نديرو طلبية منفصلة ديال "${friendProductName}" لصاحبك. عطيني المعلومات ديالو، كل واحدة فسطر:\n\nالاسم الكامل: \nرقم الهاتف: \nالمدينة: \nالعنوان بالتفصيل (الحي/الشارع): \n\n🙏`;
-        await queueWhatsApp(storeId, customerPhone, friendIntroMsg);
+        await queueReply(storeId, customerPhone, friendIntroMsg);
         await storage.createAiLog({ storeId, orderId: newFriendOrder.id, customerPhone, role: "assistant", message: friendIntroMsg });
         await storage.updateAiConversationLastMessage(conv.id, friendIntroMsg);
         broadcastToStore(storeId, "message", { conversationId: conv.id, role: "assistant", content: friendIntroMsg, ts: Date.now() });
@@ -1624,7 +1628,7 @@ export async function handleIncomingMessage(
       } else {
         catalogMsg = `عندنا حاليا ${ctxForCatalog?.productName ?? "هاد المنتج"} لي كنتكلمو عليه. واش بغيتي معلومات زيادة عليه؟ 🙏`;
       }
-      await queueWhatsApp(storeId, customerPhone, catalogMsg);
+      await queueReply(storeId, customerPhone, catalogMsg);
       await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "assistant", message: catalogMsg });
       await storage.updateAiConversationLastMessage(conv.id, catalogMsg);
       broadcastToStore(storeId, "message", { conversationId: conv.id, role: "assistant", content: catalogMsg, ts: Date.now() });
@@ -1635,6 +1639,7 @@ export async function handleIncomingMessage(
     if (["بغيت نعدل معلومات الطلب", "تعديل المعلومات"].includes(customerMessage.trim())) {
       const message = "مرحبا، شنو هي المعلومات اللي بغيتي تبدل فالطلب؟ صيفط لينا المعلومة الصحيحة.";
       const ok = await sendWhatsAppMessage(customerPhone, message, storeId);
+      if (ok && voiceReply) await sendMetaVoiceReply(storeId,customerPhone,message);
       await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: ok ? "assistant" : "system", message: ok ? message : "Échec d'envoi de la demande de modification." });
       return;
     }
@@ -1657,7 +1662,7 @@ export async function handleIncomingMessage(
         await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "assistant", message: noImgReply });
         await storage.updateAiConversationLastMessage(conv.id, noImgReply);
         broadcastToStore(storeId, "message", { conversationId: conv.id, role: "assistant", content: noImgReply, ts: Date.now() });
-        await queueWhatsApp(storeId, customerPhone, noImgReply);
+        await queueReply(storeId, customerPhone, noImgReply);
       }
       return;
     }
@@ -1678,7 +1683,7 @@ export async function handleIncomingMessage(
         await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "assistant", message: noVidReply });
         await storage.updateAiConversationLastMessage(conv.id, noVidReply);
         broadcastToStore(storeId, "message", { conversationId: conv.id, role: "assistant", content: noVidReply, ts: Date.now() });
-        await queueWhatsApp(storeId, customerPhone, noVidReply);
+        await queueReply(storeId, customerPhone, noVidReply);
       }
       return;
     }
@@ -1699,7 +1704,7 @@ export async function handleIncomingMessage(
         await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "assistant", message: noAudioReply });
         await storage.updateAiConversationLastMessage(conv.id, noAudioReply);
         broadcastToStore(storeId, "message", { conversationId: conv.id, role: "assistant", content: noAudioReply, ts: Date.now() });
-        await queueWhatsApp(storeId, customerPhone, noAudioReply);
+        await queueReply(storeId, customerPhone, noAudioReply);
       }
       return;
     }
@@ -1717,7 +1722,7 @@ export async function handleIncomingMessage(
         const fastPathPhone = conv.collectedPhone ?? (ctxForGate?.orderSource !== "whatsapp" ? ctxForGate?.customerPhone : null) ?? null;
         if (!fastPathCity || !fastPathName || !fastPathAddress || !fastPathPhone) {
           const askMsg = buildMissingInfoMessage({ name: !fastPathName, phone: !fastPathPhone, city: !fastPathCity, address: !fastPathAddress });
-          await queueWhatsApp(storeId, customerPhone, askMsg).catch(() => {});
+          await queueReply(storeId, customerPhone, askMsg).catch(() => {});
           await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "assistant", message: askMsg }).catch(() => {});
           broadcastToStore(storeId, "message", { conversationId: conv.id, role: "assistant", content: askMsg, ts: Date.now() });
           return;
@@ -1741,7 +1746,7 @@ export async function handleIncomingMessage(
         broadcastToStore(storeId, "message", { conversationId: conv.id, role: "assistant", content: msg, ts: Date.now() });
         console.log(`[AI] ✅ Order #${conv.orderId} CONFIRMED (fast-path) by ${conv.customerName}`);
         await new Promise(r => setTimeout(r, 5000)); // human typing delay
-        await queueWhatsApp(storeId, customerPhone, msg);
+        await queueReply(storeId, customerPhone, msg);
         return;
       }
       // Already confirmed — fall through to delivery companion AI reply
@@ -1760,7 +1765,7 @@ export async function handleIncomingMessage(
         broadcastToStore(storeId, "message", { conversationId: conv.id, role: "assistant", content: shippedMsg, ts: Date.now() });
         console.log(`[AI] 🚚 Cancel blocked (fast-path): order #${conv.orderId} already ${liveOrderStatus} — cannot cancel`);
         await new Promise(r => setTimeout(r, 3000));
-        await queueWhatsApp(storeId, customerPhone, shippedMsg);
+        await queueReply(storeId, customerPhone, shippedMsg);
         return;
       }
 
@@ -1789,7 +1794,7 @@ export async function handleIncomingMessage(
       }
       console.log(`[AI] ❌ Order #${conv.orderId} CANCELLED (fast-path → ${cancelStatus}) by ${conv.customerName}`);
       await new Promise(r => setTimeout(r, 5000)); // human typing delay
-      await queueWhatsApp(storeId, customerPhone, msg);
+      await queueReply(storeId, customerPhone, msg);
       return;
     }
 
@@ -2070,7 +2075,7 @@ export async function handleIncomingMessage(
         }
 
         try {
-          await queueWhatsApp(storeId, customerPhone, followUp);
+          await queueReply(storeId, customerPhone, followUp);
           await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "assistant", message: followUp });
           await storage.updateAiConversationLastMessage(conv.id, followUp);
           broadcastToStore(storeId, "message", { conversationId: conv.id, role: "assistant", content: followUp, ts: Date.now() });
@@ -2157,7 +2162,7 @@ export async function handleIncomingMessage(
       if (missingForConfirm) {
         console.warn(`[AI] Blocked premature confirm for conv ${conv.id} — name=${effectiveNameForConfirm ?? "MISSING"} city=${effectiveCityForConfirm ?? "MISSING"} address=${effectiveAddressForConfirm ?? "MISSING"} phone=${effectivePhoneForConfirm ?? "MISSING"}`);
         const askMsg = buildMissingInfoMessage({ name: !effectiveNameForConfirm, phone: !effectivePhoneForConfirm, city: !effectiveCityForConfirm, address: !effectiveAddressForConfirm });
-        await queueWhatsApp(storeId, customerPhone, askMsg).catch(() => {});
+        await queueReply(storeId, customerPhone, askMsg).catch(() => {});
         await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "assistant", message: askMsg }).catch(() => {});
         broadcastToStore(storeId, "message", { conversationId: conv.id, role: "assistant", content: askMsg, ts: Date.now() });
         return;
@@ -2237,7 +2242,7 @@ export async function handleIncomingMessage(
       // experience feel like a real person is typing, not a bot firing instantly.
       console.log(`[OUTGOING] Waiting 5s before sending to ${customerPhone}...`);
       await new Promise(resolve => setTimeout(resolve, 5000));
-      await queueWhatsApp(storeId, customerPhone, aiReply);
+      await queueReply(storeId, customerPhone, aiReply);
       console.log(`[OUTGOING] AI reply sent to ${customerPhone} | Conv: ${conv.id}`);
 
     } catch (aiErr: any) {
@@ -2268,7 +2273,7 @@ export async function handleIncomingMessage(
         await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "assistant", message: fallback });
         await storage.updateAiConversationLastMessage(conv.id, fallback);
         broadcastToStore(storeId, "message", { conversationId: conv.id, role: "assistant", content: fallback, ts: Date.now() });
-        await queueWhatsApp(storeId, customerPhone, fallback);
+        await queueReply(storeId, customerPhone, fallback);
       }
       // Key errors: keep conv ACTIVE so AI auto-retries once key is fixed — admin sees banner
     }

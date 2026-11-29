@@ -1167,6 +1167,19 @@ function AiConfirmationTab() {
     queryFn: () => fetch("/api/automation/ai-logs", { credentials: "include" }).then(r => r.json()),
   });
 
+  const { data: metaVoiceSettings } = useQuery<any>({
+    queryKey: ["/api/automation/meta/status"],
+    queryFn: async () => { const r = await fetch("/api/automation/meta/status", { credentials: "include" }); if (!r.ok) throw new Error("Connexion WhatsApp indisponible."); return r.json(); },
+    retry: false,
+  });
+  const voiceRepliesMutation = useMutation({
+    mutationFn: async (enabled: boolean) => {
+      const r = await fetch("/api/automation/meta/voice-replies", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }) });
+      const result = await r.json(); if (!r.ok) throw new Error(result.message || "Sauvegarde impossible."); return result;
+    },
+    onSuccess: result => { queryClient.setQueryData(["/api/automation/meta/status"], (old: any) => ({ ...old, voiceReplies: result.voiceReplies })); toast({ title: result.voiceReplies ? "Réponses vocales activées" : "Réponses écrites uniquement" }); },
+    onError: (error: Error) => toast({ title: error.message, variant: "destructive" }),
+  });
   const [audioPreview, setAudioPreview] = useState<{ transcript?: string; error?: string } | null>(null);
   const audioPreviewMutation = useMutation({
     mutationFn: async () => {
@@ -1418,7 +1431,11 @@ function AiConfirmationTab() {
 
             <div className="rounded-xl border border-violet-100 bg-violet-50 p-3 space-y-1">
               <p className="text-sm font-semibold text-violet-900">Messages vocaux des clients</p>
-              <p className="text-xs text-violet-700">WhatsApp officiel : Gemini 3.1 Flash Lite comprend les vocaux avec votre clé OpenRouter. Le client valide la transcription avant son traitement. Les réponses restent écrites.</p>
+              <p className="text-xs text-violet-700">WhatsApp officiel : Gemini 3.1 Flash Lite comprend les vocaux avec votre clé OpenRouter. Le client valide la transcription avant son traitement.</p>
+              <button type="button" role="switch" aria-checked={!!metaVoiceSettings?.voiceReplies} disabled={!metaVoiceSettings?.active || voiceRepliesMutation.isPending} onClick={() => voiceRepliesMutation.mutate(!metaVoiceSettings?.voiceReplies)} className="flex items-center justify-between w-full gap-3 py-2 text-left text-sm font-semibold text-violet-900 disabled:opacity-50" aria-label="Répondre en vocal aux messages vocaux">
+                <span>Répondre en vocal aux messages vocaux</span><span className={cn("px-3 py-1 rounded-full text-xs", metaVoiceSettings?.voiceReplies ? "bg-violet-700 text-white" : "bg-white text-zinc-500")}>{metaVoiceSettings?.voiceReplies ? "Activé" : "Désactivé"}</span>
+              </button>
+              <p className="text-xs text-violet-700">Vocal reçu : réponse vocale et copie écrite. Message écrit reçu : réponse écrite uniquement. Voix IA en Darija ; consomme des crédits OpenRouter. Si le vocal échoue, le texte reste disponible.</p>
               <p className="text-xs text-violet-700">Les modifications et confirmations suivent les mêmes règles que les messages écrits.</p>
               <button type="button" disabled={!hasOrKey || audioPreviewMutation.isPending} onClick={() => { setAudioPreview(null); audioPreviewMutation.mutate(); }} className="text-xs font-semibold underline disabled:opacity-50 text-violet-800">
                 {audioPreviewMutation.isPending ? "Analyse du vocal…" : "Tester la compréhension du dernier vocal"}
