@@ -43,7 +43,7 @@ export default function MetaWhatsappInbox(){
   }catch(e){if(selectedRef.current===selected)setOldError((e as Error).message);}finally{setLoadingOlder(false);}
  };
  return <div className="space-y-3">
-  <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-bold text-zinc-800">Messages WhatsApp</h2><p className="text-xs text-zinc-500">Tous les messages reçus sur votre numéro officiel, même sans commande et même si l’IA est désactivée.</p></div><button type="button" aria-label="Actualiser la messagerie" onClick={refresh} className="rounded-lg border bg-white p-2"><RefreshCw className={`h-4 w-4 ${chats.isFetching?'animate-spin':''}`}/></button></div>
+  <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-bold text-zinc-800">Messages WhatsApp</h2><p className="text-xs text-zinc-500">Tous les messages reçus sur votre numéro officiel. L’IA démarre sur un produit autorisé ou un message publicitaire qui l’identifie ; les messages personnels restent dans la boîte de réception.</p></div><button type="button" aria-label="Actualiser la messagerie" onClick={refresh} className="rounded-lg border bg-white p-2"><RefreshCw className={`h-4 w-4 ${chats.isFetching?'animate-spin':''}`}/></button></div>
   {chats.data && !chats.data.connected&&<p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Connectez votre numéro dans Connexion WhatsApp pour recevoir les nouveaux messages et répondre. L’historique déjà reçu reste consultable.</p>}
   <div className="grid h-[74vh] min-h-[500px] grid-cols-1 overflow-hidden rounded-2xl border bg-white md:grid-cols-[340px_minmax(0,1fr)]">
    <aside className={`${phone?'hidden md:flex':'flex'} min-h-0 flex-col border-r`}>

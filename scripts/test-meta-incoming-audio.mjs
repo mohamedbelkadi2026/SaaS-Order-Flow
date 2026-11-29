@@ -135,3 +135,10 @@ test('provider and local diagnostics never include key, media URLs or raw error 
   const diagnostic=JSON.stringify(f.api.audioFailure(e));assert.match(diagnostic,/media_metadata/);assert.match(diagnostic,/ENOENT/);assert.doesNotMatch(diagnostic,/secret|private/);return true;
  });
  }finally{await f.pg.close();}});
+
+ test('unrecognized private audio stays visible without sending a bot reply',async()=>{const f=await fixture();try{
+ await f.pg.exec('DELETE FROM ai_conversations');f.setProviderError(true);
+ const result=await f.api.processMetaAudioJob(await f.job('[AUDIO]',true),f.c);
+ assert.equal(result.consumed,true);assert.equal(f.sent.length,0);
+ assert.equal((await f.pool.query('SELECT state FROM meta_whatsapp_inbox')).rows[0].state,'audio_failed');
+ }finally{await f.pg.close();}});

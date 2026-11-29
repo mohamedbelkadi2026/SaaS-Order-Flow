@@ -49,7 +49,7 @@ test('audio response eligibility stays attached to the original voice turn, not 
  const incoming=await readFile(new URL('../server/meta-incoming-audio.ts',import.meta.url),'utf8');
  assert.match(incoming,/return \{consumed:false,body:pending.body,voiceReply:true\}/);
  const routes=await readFile(new URL('../server/meta-whatsapp-routes.ts',import.meta.url),'utf8');
- assert.match(routes,/handleIncomingMessage\(job.store_id,job.phone,job.body,audioResult.voiceReply===true\)/);
+ assert.match(routes,/handleIncomingMessage\(job.store_id,job.phone,job.body,audioResult.voiceReply===true,job.referral_text/);
  assert.match(routes,/voice-replies',requireAuth,requireAdmin,sameOrigin/);
 });
 

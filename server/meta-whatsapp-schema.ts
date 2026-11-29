@@ -45,6 +45,7 @@ ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS audio_context text;
 ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS audio_prompted_at timestamptz;
 ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'text';
 ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS sender_name text;
+ALTER TABLE meta_whatsapp_inbox ADD COLUMN IF NOT EXISTS referral_text text;
 ALTER TABLE meta_whatsapp_messages ADD COLUMN IF NOT EXISTS body text;
 ALTER TABLE meta_whatsapp_messages ADD COLUMN IF NOT EXISTS media_id text;
 ALTER TABLE meta_whatsapp_messages ADD COLUMN IF NOT EXISTS request_key text;
