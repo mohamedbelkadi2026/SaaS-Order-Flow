@@ -1431,7 +1431,7 @@ function AiConfirmationTab() {
 
             <div className="rounded-xl border border-violet-100 bg-violet-50 p-3 space-y-1">
               <p className="text-sm font-semibold text-violet-900">Messages vocaux des clients</p>
-              <p className="text-xs text-violet-700">WhatsApp officiel : Gemini 3.1 Flash Lite comprend les vocaux avec votre clé OpenRouter. Le client valide la transcription avant son traitement.</p>
+              <p className="text-xs text-violet-700">WhatsApp officiel : Gemini 3.1 Flash Lite comprend les vocaux avec votre clé OpenRouter. L’IA répond directement au message vocal, sans répéter sa transcription.</p>
               <button type="button" role="switch" aria-checked={!!metaVoiceSettings?.voiceReplies} disabled={!metaVoiceSettings?.active || voiceRepliesMutation.isPending} onClick={() => voiceRepliesMutation.mutate(!metaVoiceSettings?.voiceReplies)} className="flex items-center justify-between w-full gap-3 py-2 text-left text-sm font-semibold text-violet-900 disabled:opacity-50" aria-label="Répondre en vocal aux messages vocaux">
                 <span>Répondre en vocal aux messages vocaux</span><span className={cn("px-3 py-1 rounded-full text-xs", metaVoiceSettings?.voiceReplies ? "bg-violet-700 text-white" : "bg-white text-zinc-500")}>{metaVoiceSettings?.voiceReplies ? "Activé" : "Désactivé"}</span>
               </button>
