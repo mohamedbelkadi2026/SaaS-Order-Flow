@@ -134,9 +134,9 @@ async function contextKey(storeId:number,phone:string,connection:MetaConnection)
   return JSON.stringify([connection.phone_number_id,row?.id ?? null,row?.order_id ?? null,row?.is_manual ?? 0]);
 }
 
-/** A transcript is untrusted recognition, not customer-approved order input.
- * Preview it first; only a subsequent explicit text/button approval releases it
- * to the normal order workflow, bound to the same store/phone/conversation. */
+/** Treat recognized speech as the incoming message, with the same order-change
+ * and final confirmation checks as typed input. Never echo it to the customer.
+ * Bind recognition to the current store/sender/conversation before release. */
 export async function processMetaAudioJob(job:any,connection:MetaConnection):Promise<{consumed:boolean;body?:string;voiceReply?:boolean}> {
   if(connection.store_id!==job.store_id)throw Error('Audio store mismatch');
   const finish=async(state='done')=>pool.query('UPDATE meta_whatsapp_inbox SET state=$1,lease_until=NULL WHERE message_id=$2 AND store_id=$3',[state,job.message_id,job.store_id]);
@@ -154,13 +154,12 @@ export async function processMetaAudioJob(job:any,connection:MetaConnection):Pro
       const key=settings.openrouterApiKey?.trim();if(!key)throw new AudioProcessingError('configuration');
       const text=await transcribeMetaAudio(connection,job.media_id,key);
       if(await contextKey(job.store_id,job.phone,connection)!==context){await finish('paused');return {consumed:true};}
-      // Invalidate an earlier unapproved voice note, never apply both later.
-      await pool.query("UPDATE meta_whatsapp_inbox SET state='superseded' WHERE store_id=$1 AND phone=$2 AND state='awaiting_audio_approval'",[job.store_id,job.phone]);
-      await reply(`سمعت فالتسجيل:\n«${text}»\nواش هادا هو اللي قصدتي؟ جاوب بنعم باش نعتمدو هاد الكلام، أو كتب لينا التصحيح. باقي ما تبدل وما تأكد حتى طلب بسبب هاد التسجيل.`);
-      await pool.query(`UPDATE meta_whatsapp_inbox SET body=$1,audio_context=$2,audio_prompted_at=now(),state='awaiting_audio_approval',lease_until=NULL WHERE message_id=$3 AND store_id=$4`,[text,context,job.message_id,job.store_id]);
-      const conv=JSON.parse(context);
-      await storage.createAiLog({storeId:job.store_id,orderId:conv[2],customerPhone:job.phone,role:'system',message:`[Audio — transcription à valider] ${text}`}).catch(()=>{});
-      return {consumed:true};
+      // Retire legacy reviews/failures for this phone before handling new audio.
+      await pool.query("UPDATE meta_whatsapp_inbox SET state='superseded' WHERE store_id=$1 AND phone=$2 AND state IN ('awaiting_audio_approval','audio_failed') AND message_id<>$3",[job.store_id,job.phone,job.message_id]);
+      // Keep the worker lease: the ordinary handler owns the actual reply and
+      // any order mutation, then marks this inbox job done. No extra yes/no turn.
+      await pool.query(`UPDATE meta_whatsapp_inbox SET body=$1,audio_context=$2 WHERE message_id=$3 AND store_id=$4`,[text,context,job.message_id,job.store_id]);
+      return {consumed:false,body:text,voiceReply:true};
     }catch(error){
       await finish('audio_failed');
       await reply(AUDIO_HELP).catch(()=>{});

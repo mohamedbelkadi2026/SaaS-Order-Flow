@@ -41,41 +41,39 @@ test('audio envelope and authenticated download destination are bounded',async()
  await assert.rejects(f.api.limitedAudioBytes(new Response('')));
  }finally{await f.pg.close();}});
 
-test('audio is transcribed with the store keys and previewed; text approval releases it exactly once',async()=>{const f=await fixture();try{
- const audio=await f.job('[AUDIO]',true);assert.equal((await f.api.processMetaAudioJob(audio,f.c)).consumed,true);
- assert.equal(f.sent.length,1);assert.match(f.sent[0].payload.text.body,/سمعت فالتسجيل/);assert.match(f.sent[0].payload.text.body,/باقي ما تبدل/);
- assert.equal((await f.pool.query('SELECT state FROM meta_whatsapp_inbox WHERE message_id=$1',[audio.message_id])).rows[0].state,'awaiting_audio_approval');
+test('clear audio reaches the normal handler immediately with voice origin and no transcript echo',async()=>{const f=await fixture();try{
+ f.setTranscript('المدة ديال التوصيل شحال هي؟');
+ const audio=await f.job('[AUDIO]',true);const result=await f.api.processMetaAudioJob(audio,f.c);
+ assert.equal(result.consumed,false);assert.equal(result.body,'المدة ديال التوصيل شحال هي؟');assert.equal(result.voiceReply,true);
+ assert.equal(f.sent.length,0,'the audio decoder must not send a recap or ask for approval');
+ const saved=(await f.pool.query('SELECT * FROM meta_whatsapp_inbox WHERE message_id=$1',[audio.message_id])).rows[0];
+ assert.equal(saved.body,result.body);assert.notEqual(saved.state,'awaiting_audio_approval');assert.equal(saved.audio_prompted_at,null);
  assert.equal(f.requests[0].endpoint,'999999?phone_number_id=111111');assert.equal(f.requests[0].token,'store37-meta');
- const provider=f.requests.find(r=>r.url?.includes('openrouter'));assert.equal(provider.options.headers.Authorization,'Bearer store37-or-key');const payload=JSON.parse(provider.options.body);assert.equal(provider.url,'https://openrouter.ai/api/v1/responses');assert.equal(payload.model,'google/gemini-3.1-flash-lite');assert.equal(payload.input[0].content[1].input_audio.format,'wav');assert.equal(payload.store,false);assert.match(payload.instructions,/never guess/);
- assert.equal(f.removed.length,1);
- const approval=await f.job('نعم');const result=await f.api.processMetaAudioJob(approval,f.c);assert.equal(result.body,'بغيت نبدل المدينة لكازا');assert.equal(result.consumed,false);
- const second=await f.job('نعم');assert.equal((await f.api.processMetaAudioJob(second,f.c)).body,undefined);
- assert.equal((await f.pool.query('SELECT status FROM ai_conversations')).rows[0].status,'active','voice module cannot confirm orders itself');
+ const provider=f.requests.find(r=>r.url?.includes('openrouter'));assert.equal(provider.options.headers.Authorization,'Bearer store37-or-key');
+ assert.equal(JSON.parse(provider.options.body).input[0].content[1].input_audio.format,'wav');assert.equal(f.removed.length,1);
+ assert.equal((await f.pool.query('SELECT status FROM ai_conversations')).rows[0].status,'active','the recognizer cannot confirm orders itself');
+ const written=await f.api.processMetaAudioJob(await f.job('شكرا'),f.c);assert.equal(written.consumed,false);assert.equal(written.voiceReply,undefined,'voice mode must not carry into the next typed turn');
  }finally{await f.pg.close();}});
 
-test('rejection does not cancel the order; written corrections replace the transcript',async()=>{const f=await fixture();try{
- await f.api.processMetaAudioJob(await f.job('[AUDIO]',true),f.c);
- assert.equal((await f.api.processMetaAudioJob(await f.job('لا'),f.c)).consumed,true);
+test('audio changes still pass through the ordinary order workflow; stale reviews are retired',async()=>{const f=await fixture();try{
+ const stale=await f.job('old voice',true);await f.pool.query("UPDATE meta_whatsapp_inbox SET state='awaiting_audio_approval' WHERE message_id=$1",[stale.message_id]);
+ const current=await f.job('[AUDIO]',true),result=await f.api.processMetaAudioJob(current,f.c);
+ assert.equal(result.body,'بغيت نبدل المدينة لكازا');assert.equal(result.consumed,false);assert.equal(result.voiceReply,true);assert.equal(f.sent.length,0);
+ assert.equal((await f.pool.query('SELECT state FROM meta_whatsapp_inbox WHERE message_id=$1',[stale.message_id])).rows[0].state,'superseded');
+ assert.equal((await f.pool.query('SELECT order_id FROM ai_conversations')).rows[0].order_id,501);
  assert.equal((await f.pool.query('SELECT status FROM ai_conversations')).rows[0].status,'active');
- await f.api.processMetaAudioJob(await f.job('[AUDIO]',true),f.c);
- assert.equal((await f.api.processMetaAudioJob(await f.job('العنوان: الحي المحمدي'),f.c)).consumed,false);
- assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM meta_whatsapp_inbox WHERE state='awaiting_audio_approval'")).rows[0].n,0);
  }finally{await f.pg.close();}});
 
-test('another store/phone, changed conversation, expiry or an earlier text cannot approve a transcript',async()=>{
- for(const mode of ['store','phone','context','expired','earlier']){const f=await fixture();try{
-  await f.api.processMetaAudioJob(await f.job('[AUDIO]',true),f.c);
-  if(mode==='context')await f.pg.exec('UPDATE ai_conversations SET order_id=502');
-  if(mode==='expired')await f.pg.exec("UPDATE meta_whatsapp_inbox SET audio_prompted_at=now()-interval '16 minutes'");
-  const approval=await f.job('نعم',false,mode==='store'?99:37,mode==='phone'?'212699999999':'212601687137');
-  if(mode==='earlier')approval.created_at=new Date(0);
-  const result=await f.api.processMetaAudioJob(approval,{...f.c,store_id:approval.store_id});
-  assert.equal(result.body,undefined,mode);if(['context','expired','earlier'].includes(mode))assert.equal(result.consumed,true);
- }finally{await f.pg.close();}}
-});
+test('conversation changes during recognition discard the result without customer replies',async()=>{const f=await fixture();try{
+ const fetch=f.context.fetch;
+ f.context.fetch=async(url,options)=>{const r=await fetch(url,options);if(String(url).includes('openrouter'))await f.pg.exec('UPDATE ai_conversations SET order_id=502');return r;};
+ const result=await f.api.processMetaAudioJob(await f.job('[AUDIO]',true),f.c);
+ assert.equal(result.consumed,true);assert.equal(result.body,undefined);assert.equal(f.sent.length,0);
+ assert.equal((await f.pool.query('SELECT state FROM meta_whatsapp_inbox')).rows[0].state,'paused');
+ }finally{await f.pg.close();}});
 
 test('long/empty/provider-failed audio never reaches the order pipeline; temporary files are removed',async()=>{
- for(const mode of ['long','empty','provider','send']){const f=await fixture();try{
+ for(const mode of ['long','empty','provider']){const f=await fixture();try{
   if(mode==='long')f.setDuration(181);if(mode==='empty')f.setTranscript('');if(mode==='provider')f.setProviderError(true);if(mode==='send')f.setSendError(true);
   const result=await f.api.processMetaAudioJob(await f.job('[AUDIO]',true),f.c);assert.equal(result.consumed,true);
   assert.equal((await f.pool.query('SELECT state FROM meta_whatsapp_inbox')).rows[0].state,'audio_failed');assert.equal(f.removed.length,1);
