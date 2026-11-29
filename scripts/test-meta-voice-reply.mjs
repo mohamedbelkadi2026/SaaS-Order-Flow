@@ -56,13 +56,40 @@ test('audio response eligibility stays attached to the original voice turn, not 
 
 test('the real send queue speaks only flagged replies and leaves subsequent text and notifications text-only',async()=>{
  const agent=await readFile(new URL('../server/ai-agent.ts',import.meta.url),'utf8');
- const queueSource=agent.slice(agent.indexOf('const waQueue ='),agent.indexOf('/* ── Data helpers'));
+ const queueSource=agent.slice(agent.indexOf('const VOICE_DARIJA_STYLE ='),agent.indexOf('/* ── Data helpers'));
  const sent=[],voices=[];
  const api=vm.runInNewContext(stripTypeScriptTypes(queueSource,{mode:'transform'}).replace(/^export /gm,'')+';({queueWhatsApp})',{
-  storeCanAutoConfirm:async()=>true,sendWhatsAppMessage:async(phone,text,store)=>{sent.push({phone,text,store});return true;},sendMetaVoiceReply:async(...args)=>voices.push(args),setTimeout,console,
+  storeCanAutoConfirm:async()=>true,sendWhatsAppMessage:async(phone,text,store)=>{sent.push({phone,text,store});return true;},sendMetaVoiceReply:async(...args)=>{voices.push(args);return true;},setTimeout,console,
  });
  await api.queueWhatsApp(37,'212632595440','جواب على الصوت',true);await new Promise(setImmediate);
  await api.queueWhatsApp(37,'212632595440','جواب على الكتابة');await new Promise(setImmediate);
  await api.queueWhatsApp(99,'212600000000','إشعار طلب جديد');await new Promise(setImmediate);
- assert.equal(sent.length,3);assert.equal(voices.length,1);assert.equal(voices[0][0],37);assert.equal(voices[0][2],'جواب على الصوت');
+ assert.equal(sent.length,2);assert.equal(voices.length,1);assert.deepEqual(sent.map(s=>s.text),['جواب على الكتابة','إشعار طلب جديد']);assert.equal(voices[0][0],37);assert.equal(voices[0][2],'جواب على الصوت');
+});
+
+
+test('voice delivery uses audio alone and falls back to text only after a definite failure',async()=>{
+ const agent=await readFile(new URL('../server/ai-agent.ts',import.meta.url),'utf8');
+ const queueSource=agent.slice(agent.indexOf('const VOICE_DARIJA_STYLE ='),agent.indexOf('/* ── Data helpers'));
+ for(const mode of ['success','failed','uncertain','blocked','text']){
+  const events=[];
+  const api=vm.runInNewContext(stripTypeScriptTypes(queueSource,{mode:'transform'}).replace(/^export /gm,'')+';({deliverWhatsAppReply})',{
+   sendMetaVoiceReply:async(store,phone,text,outcome)=>{events.push('audio');if(mode==='uncertain')outcome.uncertain=true;if(mode==='blocked')outcome.suppressTextFallback=true;return mode==='success';},
+   sendWhatsAppMessage:async()=>{events.push('text');return true;},console,
+  });
+  const result=await api.deliverWhatsAppReply(37,'212632595440','واخا، شنو بغيتي تعرف؟',mode!=='text');
+  assert.deepEqual(events,mode==='success'?['audio']:mode==='failed'?['audio','text']:mode==='text'?['text']:['audio']);
+  assert.equal(result,!['uncertain','blocked'].includes(mode));
+ }
+});
+
+test('a guard stopping audio also suppresses text fallback after takeover, disconnect or window closure',async()=>{
+ for(const mode of ['manual','window','ai','offDuringTts','disconnectDuringTts']){
+  const f=await fixture(),outcome={};
+  if(mode==='manual')f.setManual(true);if(mode==='window')f.setWindow(false);if(mode==='ai')f.settings.enabled=0;
+  if(mode==='offDuringTts')f.setHook(()=>{f.connection.voice_replies=false;});
+  if(mode==='disconnectDuringTts')f.setHook(()=>{f.connection.active=false;});
+  assert.equal(await f.api.sendMetaVoiceReply(37,'212632595440','مرحبا',outcome),false);
+  assert.equal(outcome.suppressTextFallback,true);assert.equal(f.sent.length,0);
+ }
 });
