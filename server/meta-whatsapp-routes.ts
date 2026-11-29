@@ -1,3 +1,4 @@
+import {registerAiDashboardRoutes} from './ai-confirmation-dashboard';
 import {sendMetaVoiceReply,VOICE_TEST_TEXT} from './meta-voice-reply';
 import type { Express } from 'express';
 import { randomBytes } from 'node:crypto';
@@ -41,6 +42,7 @@ const safe=(fn:(req:any,res:any)=>Promise<any>)=>async(req:any,res:any)=>{
 let workerStarted=false,workerBusy=false;
 export function registerMetaWhatsappRoutes(app:Express){
  registerMetaInboxRoutes(app,sameOrigin);
+ registerAiDashboardRoutes(app);
  app.get('/api/automation/meta/status',requireAuth,requireAdmin,safe(async(req,res)=>{
   const store=req.user.storeId,c=await getMetaConnection(store);
   const messages=(await pool.query(`SELECT id,phone,kind,status,error_code,created_at,updated_at FROM meta_whatsapp_messages
