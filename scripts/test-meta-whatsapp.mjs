@@ -167,7 +167,7 @@ test('Cloud API isolation, 24-hour window, acknowledgement, failures, upload own
  // Mount real route code with a disabled worker, then exercise signed ingress.
  const mounted=new Map();const app={get:(url,...handlers)=>mounted.set('GET '+url,handlers.at(-1)),post:(url,...handlers)=>mounted.set('POST '+url,handlers.at(-1))};
  const inboxApi=vm.runInNewContext(clean(await read('server/meta-whatsapp-inbox.ts'))+'\n({recordMetaInboxMessage})',{...context,...service});
- const routeContext={...context,...service,...inboxApi,registerMetaInboxRoutes(){},z,randomBytes,requireAuth(){},requireAdmin(){},broadcastToStore(){},setInterval:()=>({unref(){}})};
+ const routeContext={...context,...service,...inboxApi,registerMetaInboxRoutes(){},registerAiDashboardRoutes(){},z,randomBytes,requireAuth(){},requireAdmin(){},broadcastToStore(){},setInterval:()=>({unref(){}})};
  const routes=vm.runInNewContext(clean(await read('server/meta-whatsapp-routes.ts'))+'\n({registerMetaWhatsappRoutes})',routeContext);routes.registerMetaWhatsappRoutes(app);
  // A test must target a different number, without adding consent or sending.
  const selfTest=mounted.get('POST /api/automation/meta/test');let selfStatus=200,selfBody;

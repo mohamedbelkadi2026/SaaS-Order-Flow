@@ -112,7 +112,7 @@ const no = (message: string) => new RegExp('^(?:لا|non|no|لا شكرا|خلي
 /** Handles commerce changes before the conversational model or confirmation shortcuts.
  * All values come from the current message/catalog, never model-generated fields.
  * Returns only after committing a pending proposal or a customer-approved mutation. */
-export async function handleOrderChange(database: any, storeId: number, conversationId: number, message: string, cities: string[], lastQuestion=''): Promise<{reply: string; changed?: boolean; attention?: boolean;resumeConfirmation?:boolean} | null> {
+export async function handleOrderChange(database: any, storeId: number, conversationId: number, message: string, cities: string[], lastQuestion='', resolveCity?: (city:string)=>Promise<Record<string,unknown>|null>): Promise<{reply: string; changed?: boolean; attention?: boolean;resumeConfirmation?:boolean} | null> {
   if (mediaRequest(message)) return null;
   return database.transaction(async (tx: any) => {
     const [conv]=await tx.select().from(aiConversations).where(and(eq(aiConversations.id,conversationId),eq(aiConversations.storeId,storeId))).for('update');
@@ -139,6 +139,9 @@ export async function handleOrderChange(database: any, storeId: number, conversa
       if(no(message)){await tx.update(aiConversations).set({orderChangeState:{...state,deliveryReview:undefined}}).where(eq(aiConversations.id,conv.id));return {reply:'واخا، ما طبقنا حتى تغيير على المعلومات المسجلة.'};}
       const fields:Delivery={name:order.customerName || conv.customerName || null,phone:order.customerPhone || null,city:order.customerCity || null,address:state.addressCheck?null:order.customerAddress || null,...existing?.fields,...details};
       if(city && cityKey(city)!==cityKey(fields.city || '')){fields.city=city;fields.address=details.address || null;}
+      const cityValues=fields.city&&resolveCity?await resolveCity(fields.city):null;
+      if(fields.city&&resolveCity&&!cityValues)return review('ما قدرناش نطابقو المدينة مع لائحة شركة التوصيل. غادي يراجعها الفريق قبل التأكيد.');
+      if(cityValues)fields.city=String(cityValues.customerCity);
       const prompt=deliveryPrompt(fields,order,items);
       const complete=!!(fields.name && fields.phone && fields.city && fields.address);
       if(existing && complete && explicitConfirmation(message) && lastQuestion===existing.prompt && Object.keys(details).length===0 && !city){
@@ -146,6 +149,7 @@ export async function handleOrderChange(database: any, storeId: number, conversa
         if(departure.length)return review('الطلب خرج للتوصيل. غادي يراجع الفريق التعديل مع شركة التوصيل.');
         const values:any={customerName:fields.name,customerPhone:fields.phone,customerCity:fields.city,customerAddress:fields.address,status:'nouveau',updatedAt:new Date()};
         if(cityKey(order.customerCity || '')!==cityKey(fields.city!)){values.waselexCityId=null;values.nearyaRegionId=null;}
+        Object.assign(values,cityValues || {});
         await tx.update(orders).set(values).where(and(eq(orders.id,order.id),eq(orders.storeId,storeId)));
         await tx.update(aiConversations).set({customerName:fields.name,collectedName:fields.name,collectedPhone:fields.phone,collectedCity:fields.city,collectedAddress:fields.address,status:'active',confirmButtonsSent:0,confirmedAt:null,orderChangeState:{...state,deliveryReview:undefined,addressCheck:false}}).where(eq(aiConversations.id,conv.id));
         await tx.execute(sql`INSERT INTO ai_order_change_audit(store_id,order_id,conversation_id,before_state,after_state) VALUES (${storeId},${order.id},${conv.id},${JSON.stringify({name:order.customerName,phone:order.customerPhone,city:order.customerCity,address:order.customerAddress,status:order.status})}::jsonb,${JSON.stringify(values)}::jsonb)`);
@@ -166,6 +170,8 @@ export async function handleOrderChange(database: any, storeId: number, conversa
       const departure=await tx.select({id:stockMovements.id}).from(stockMovements).where(and(eq(stockMovements.storeId,storeId),eq(stockMovements.orderId,order.id),sql`${stockMovements.type} IN ('shipped','delivered')`)).limit(1);
       if (departure.length) {await clear();return review('الطلب خرج للتوصيل. غادي نخلي التعديل للفريق باش يراجعو مع شركة التوصيل.');}
       const patch=state.pending.patch;
+      const canonicalPatchCity=patch.city&&resolveCity?await resolveCity(patch.city):null;
+      if(patch.city&&resolveCity&&!canonicalPatchCity)return review('مدينة التوصيل ما تطابقاتش مع شركة التوصيل. خاصها مراجعة الفريق.');
       let total=order.totalPrice;
       if (patch.quantity!==undefined) {
         const variants=await tx.select().from(productVariants).where(and(eq(productVariants.productId,product.id),eq(productVariants.storeId,storeId))).for('update');
@@ -186,13 +192,17 @@ export async function handleOrderChange(database: any, storeId: number, conversa
       }
       const before={status:order.status,city:order.customerCity,address:order.customerAddress,quantity:items.reduce((n:number,i:any)=>n+i.quantity,0),total:order.totalPrice};
       const values: any={totalPrice:total,updatedAt:new Date()};
-      if (patch.city) {values.customerCity=patch.city;values.customerAddress=null;values.waselexCityId=null;values.nearyaRegionId=null;}
+      if (patch.city) {
+        const cityValues=canonicalPatchCity;
+        values.customerCity=patch.city;values.customerAddress=null;values.waselexCityId=null;values.nearyaRegionId=null;
+        Object.assign(values,cityValues || {});
+      }
       if (patch.quantity!==undefined) values.rawQuantity=patch.quantity;
       // Reconfirm the updated order; never silently retain approval of old terms.
       values.status='nouveau';
       await tx.update(orders).set(values).where(and(eq(orders.id,order.id),eq(orders.storeId,storeId)));
-      await tx.update(aiConversations).set({orderChangeState:{orderId:order.id,unitPrice:patch.unitPrice ?? (state.unitProductKey===productKey ? state.unitPrice : undefined),unitProductKey:productKey,addressCheck:!!patch.city},collectedCity:patch.city || conv.collectedCity,collectedAddress:patch.city ? null : conv.collectedAddress,status:'active',confirmedAt:null,confirmButtonsSent:0}).where(eq(aiConversations.id,conv.id));
-      await tx.execute(sql`INSERT INTO ai_order_change_audit(store_id,order_id,conversation_id,before_state,after_state) VALUES (${storeId},${order.id},${conv.id},${JSON.stringify(before)}::jsonb,${JSON.stringify({...before,status:'nouveau',city:patch.city || before.city,address:patch.city?null:before.address,quantity:patch.quantity ?? before.quantity,total})}::jsonb)`);
+      await tx.update(aiConversations).set({orderChangeState:{orderId:order.id,unitPrice:patch.unitPrice ?? (state.unitProductKey===productKey ? state.unitPrice : undefined),unitProductKey:productKey,addressCheck:!!patch.city},collectedCity:values.customerCity || conv.collectedCity,collectedAddress:patch.city ? null : conv.collectedAddress,status:'active',confirmedAt:null,confirmButtonsSent:0}).where(eq(aiConversations.id,conv.id));
+      await tx.execute(sql`INSERT INTO ai_order_change_audit(store_id,order_id,conversation_id,before_state,after_state) VALUES (${storeId},${order.id},${conv.id},${JSON.stringify(before)}::jsonb,${JSON.stringify({...before,status:'nouveau',city:values.customerCity || before.city,address:patch.city?null:before.address,quantity:patch.quantity ?? before.quantity,total})}::jsonb)`);
       return {changed:true,reply:`تحفظ التعديل ✅${patch.city ? ` المدينة: ${patch.city}.` : ''}${patch.quantity!==undefined ? ` الكمية: ${patch.quantity}. المجموع: ${money(total)}.` : ''}${patch.city ? ' صيفط لينا العنوان بالتفصيل فالمدينة الجديدة بهاد الشكل: العنوان: ...' : ' واش نأكدو ليك الطلب بهاد المعلومات والثمن؟'}`};
     }
     if(cityChangeIntent(message) && !city && (quantity===null || /(?:المدينة|مدينة|ville|city)/i.test(normalize(message)))){

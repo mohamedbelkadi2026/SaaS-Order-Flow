@@ -90,7 +90,7 @@ test('insufficient stock and multiple distinct items require review without chan
 test('real inbound handler proposes first, persists consent before sending, and does not confirm stale order terms',async()=>{const f=await fixture();try{
  const source=await read('server/ai-agent.ts');const a=source.indexOf('export async function handleIncomingMessage('),b=source.indexOf('/* ═',a);
  const logs=[],sent=[];
- const context={...guards,handleOrderChange:api.handleOrderChange,db:f.db,orders,orderItems,eq,and,
+ const context={getAiCityContext:async()=>null,resolveAiCityValues:async(_store,_id,city)=>({customerCity:city}),...guards,handleOrderChange:api.handleOrderChange,db:f.db,orders,orderItems,eq,and,
   MOROCCAN_CITIES:cities,WASELEX_CITIES_SEED:[],FRIEND_ORDER_KEYWORDS:[],aiSourceMatches:()=>true,aiProductsMatch:()=>true,
   storage:{getActiveAiConversationByPhone:async()=>({...((await f.pg.query('SELECT * FROM ai_conversations WHERE id=1')).rows[0]),id:1,storeId:37,orderId:56152,isManual:0}),getAiSettings:async()=>({enabled:1}),getAiLogs:async()=>logs,createAiLog:async l=>logs.push(l),updateAiConversationLastMessage:async()=>{},updateOrderStatus(){throw Error('must not confirm old terms');}},
   storeCanAutoConfirm:async()=>true,broadcastToStore(){},console:{log(){},warn(){},error(...args){throw Error(args.join(' '));}},
@@ -191,7 +191,7 @@ test('real inbound handler confirms the reviewed Casablanca fields before acknow
  const source=await read('server/ai-agent.ts');const a=source.indexOf('export async function handleIncomingMessage('),b=source.indexOf('/* ═',a);
  const ia=source.indexOf('function detectIntent('),ib=source.indexOf('function detectAttentionNeeded',ia);
  const logs=[],sent=[];let rejectConfirmation=false;
- const context={...guards,handleOrderChange:api.handleOrderChange,db:f.db,orders,orderItems,eq,and,
+ const context={getAiCityContext:async()=>null,resolveAiCityValues:async(_store,_id,city)=>({customerCity:city}),...guards,handleOrderChange:api.handleOrderChange,db:f.db,orders,orderItems,eq,and,
   MOROCCAN_CITIES:cities,WASELEX_CITIES_SEED:[],FRIEND_ORDER_KEYWORDS:[],aiSourceMatches:()=>true,aiProductsMatch:()=>true,
   CATALOG_KEYWORDS:[],VIDEO_KEYWORDS:[],AUDIO_KEYWORDS:[],IMAGE_KEYWORDS:[],CANCEL_KEYWORDS:[],
   storage:{getActiveAiConversationByPhone:async()=>(await f.db.select().from(aiConversations))[0],
@@ -217,3 +217,24 @@ test('real inbound handler confirms the reviewed Casablanca fields before acknow
  const start=sent.length;await handler(37,'212601687137','تأكيد الطلب');
  assert.ok(!sent.slice(start).some(s=>/تأكد الطلب ديالك/.test(s)));
  }finally{await f.pg.close();}});
+
+
+test('carrier resolver canonicalizes a consented city with its ID, while unavailable mapping cannot partially mutate quantity',async()=>{
+ const f=await fixture();try{
+ const proposal=await f.say('صيفطها لتارودانت ماشي أكادير');
+ const accepted=await api.handleOrderChange(f.db,37,1,'نعم',cities,proposal.reply,async city=>({customerCity:'Taroudant',waselexCityId:987,nearyaRegionId:null}));
+ assert.equal(accepted.changed,true);
+ const row=(await f.pg.query('SELECT * FROM orders')).rows[0];
+ assert.equal(row.customer_city,'Taroudant');assert.equal(row.waselex_city_id,987);assert.equal(row.customer_address,null);assert.equal(row.status,'nouveau');
+ assert.equal((await f.pg.query('SELECT collected_city FROM ai_conversations')).rows[0].collected_city,'Taroudant');
+ assert.equal((await f.pg.query('SELECT stock FROM products')).rows[0].stock,100);
+ }finally{await f.pg.close();}
+ const blocked=await fixture();try{
+ const proposal=await blocked.say('صيفطها لتارودانت ماشي أكادير وبغيت جوج');
+ const result=await api.handleOrderChange(blocked.db,37,1,'نعم',cities,proposal.reply,async()=>null);
+ assert.equal(result.attention,true);assert.equal(result.changed,undefined);
+ const row=(await blocked.pg.query('SELECT * FROM orders')).rows[0];assert.equal(row.customer_city,'Agadir');assert.equal(row.total_price,21900);assert.equal(row.raw_quantity,1);
+ assert.equal((await blocked.pg.query('SELECT quantity FROM order_items')).rows[0].quantity,1);
+ assert.equal((await blocked.pg.query('SELECT count(*)::int AS n FROM ai_order_change_audit')).rows[0].n,0);
+ }finally{await blocked.pg.close();}
+});
