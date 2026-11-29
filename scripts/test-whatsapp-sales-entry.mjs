@@ -84,3 +84,12 @@ test('a manual takeover during product matching prevents retiring the old chat o
  assert.equal(f.created.length,0);assert.equal(f.sent.length,0);
  assert.equal((await f.pg.query('SELECT status FROM ai_conversations')).rows[0].status,'active');
  }finally{await f.pg.close();}});
+
+test('a historical order does not authorize replies to a fresh private chat',async()=>{
+ const f=await fixture();try{f.setOrphan(false);
+ await f.pg.query("INSERT INTO orders(store_id,customer_phone,status,source) VALUES(91,'212601687137','nouveau','shopify')");
+ for(const text of ['سلام','غدا نتلاقاو خويا'])await f.handler(91,'212601687137',text);
+ assert.equal(f.created.length,0);assert.equal(f.sent.length,0);
+ for(const text of ['فين الكوموند ديالي','بغيت نعدل معلومات الطلب','where is my order','ma commande est où'])assert.equal(entry.salesOrderFollowUp(text),true);
+ assert.equal(entry.salesOrderFollowUp('بغيت ماكينة تنعيم الجدران'),false);
+ }finally{await f.pg.close();}});

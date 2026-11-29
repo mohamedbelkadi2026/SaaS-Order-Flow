@@ -23,3 +23,11 @@ export async function matchSalesEntryProduct<T extends {id:number;name:string|nu
  const name=await classify(products.map(p=>p.name!));
  return products.find(p=>p.name===name) || null;
 }
+
+/** Historical orders are not permission to answer a new personal chat. Only
+ * an explicit follow-up can reopen one; product enquiries start fresh. */
+export function salesOrderFollowUp(value:string):boolean {
+ const text=salesProductText(value);
+ return /(?:طلب|طلبي|كوموند|commande|colis|order)/.test(text) &&
+  /(?:فين|فاش|وقت|امتي|امتا|متي|وصل|تتبع|ديالي|ديالنا|الغ|لغ|تاكيد|اكد|بدل|عدل|where|when|track|cancel|confirm|modifi|suivi|quand|livr|ma commande|mon colis|my order)/.test(text);
+}

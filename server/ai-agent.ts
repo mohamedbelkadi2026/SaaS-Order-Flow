@@ -1,4 +1,4 @@
-import {matchSalesEntryProduct} from './whatsapp-sales-entry';
+import {matchSalesEntryProduct,salesOrderFollowUp} from './whatsapp-sales-entry';
 import {sendMetaVoiceReply} from './meta-voice-reply';
 import { handleOrderChange, orderOfferContext } from "./ai-order-changes";
 import {mediaRequest,explicitConfirmation,explicitProductSwitch,validatedDeliveryInfo,unverifiedConfirmationClaim} from './ai-order-guards';
@@ -1293,7 +1293,7 @@ export async function handleIncomingMessage(
       const STATUS_PRIORITY = ["confirme", "Attente De Ramassage", "expédié", "en_cours", "nouveau", "livré", "annulé", "annulé fake"];
       // An orphaned thread must not borrow an unrelated historical order
       // for this phone. Qualify a fresh product request below instead.
-      const [recentOrder] = unlinkedConversation ? [] : await db.select()
+      const [recentOrder] = unlinkedConversation || adProductHint || !salesOrderFollowUp(customerMessage) ? [] : await db.select()
         .from(ordersTable)
         .where(drAnd(
           drEq(ordersTable.storeId, storeId),
