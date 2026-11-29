@@ -1291,7 +1291,9 @@ export async function handleIncomingMessage(
 
       // Search across ALL statuses — priority: active statuses first, then delivered, then cancelled
       const STATUS_PRIORITY = ["confirme", "Attente De Ramassage", "expédié", "en_cours", "nouveau", "livré", "annulé", "annulé fake"];
-      const [recentOrder] = await db.select()
+      // An orphaned thread must not borrow an unrelated historical order
+      // for this phone. Qualify a fresh product request below instead.
+      const [recentOrder] = unlinkedConversation ? [] : await db.select()
         .from(ordersTable)
         .where(drAnd(
           drEq(ordersTable.storeId, storeId),

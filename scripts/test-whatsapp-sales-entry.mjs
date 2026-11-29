@@ -61,7 +61,9 @@ test('real handler ignores private messages and disabled products without replie
 });
 test('real handler replaces an orphan chat with a qualified product order and preserves voice reply mode',async()=>{
  const f=await fixture();try{
+ await f.pg.query("INSERT INTO orders(store_id,customer_phone,status,source) VALUES(91,'212601687137','nouveau','shopify')");
  await f.handler(91,'212601687137','بغيت ماكينة تنعيم الجدران',true);
+ assert.equal((await f.pg.query('SELECT status FROM orders')).rows[0].status,'nouveau');
  assert.equal(f.created.length,1);assert.equal(f.created[0].order.storeId,91);assert.equal(f.created[0].order.source,'whatsapp');
  assert.equal(f.created[0].items[0].productId,10);assert.equal(f.created[0].order.totalPrice,72900);
  assert.equal((await f.pg.query('SELECT status FROM ai_conversations WHERE id=99')).rows[0].status,'closed');
