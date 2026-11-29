@@ -52,3 +52,17 @@ test('audio response eligibility stays attached to the original voice turn, not 
  assert.match(routes,/handleIncomingMessage\(job.store_id,job.phone,job.body,audioResult.voiceReply===true\)/);
  assert.match(routes,/voice-replies',requireAuth,requireAdmin,sameOrigin/);
 });
+
+
+test('the real send queue speaks only flagged replies and leaves subsequent text and notifications text-only',async()=>{
+ const agent=await readFile(new URL('../server/ai-agent.ts',import.meta.url),'utf8');
+ const queueSource=agent.slice(agent.indexOf('const waQueue ='),agent.indexOf('/* ── Data helpers'));
+ const sent=[],voices=[];
+ const api=vm.runInNewContext(stripTypeScriptTypes(queueSource,{mode:'transform'}).replace(/^export /gm,'')+';({queueWhatsApp})',{
+  storeCanAutoConfirm:async()=>true,sendWhatsAppMessage:async(phone,text,store)=>{sent.push({phone,text,store});return true;},sendMetaVoiceReply:async(...args)=>voices.push(args),setTimeout,console,
+ });
+ await api.queueWhatsApp(37,'212632595440','جواب على الصوت',true);await new Promise(setImmediate);
+ await api.queueWhatsApp(37,'212632595440','جواب على الكتابة');await new Promise(setImmediate);
+ await api.queueWhatsApp(99,'212600000000','إشعار طلب جديد');await new Promise(setImmediate);
+ assert.equal(sent.length,3);assert.equal(voices.length,1);assert.equal(voices[0][0],37);assert.equal(voices[0][2],'جواب على الصوت');
+});
