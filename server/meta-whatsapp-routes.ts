@@ -220,7 +220,7 @@ export async function processMetaJobs(){
     if(job.body==='إلغاء الطلب')await pool.query("UPDATE meta_whatsapp_content_queue SET state='cancelled' WHERE store_id=$1 AND phone=$2 AND state='pending'",[job.store_id,job.phone]);
     else await flushMetaContent(job.store_id,job.phone);
     const {handleIncomingMessage}=await import('./ai-agent');
-    await handleIncomingMessage(job.store_id,job.phone,job.body,audioResult.voiceReply===true);
+    await handleIncomingMessage(job.store_id,job.phone,job.body,audioResult.voiceReply===true,job.referral_text || "");
     await pool.query("UPDATE meta_whatsapp_inbox SET state='done',lease_until=NULL WHERE message_id=$1",[job.message_id]);
    }catch{
     // Unknown send outcomes must be reviewed rather than automatically duplicated.

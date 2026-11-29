@@ -46,6 +46,10 @@ test('raw inbound inbox works without AI, isolates tenants, deduplicates and dis
  assert.equal((await f.pool.query('SELECT count(*)::int n FROM orders')).rows[0].n,2);
  assert.equal((await f.pool.query("SELECT state FROM meta_whatsapp_inbox WHERE message_id='dedupe'")).rows[0].state,'done');
  assert.equal(f.events.filter(e=>e[0]===91).length,3);
+ await f.record('212600000003',91,{referral:{source_type:'ad',headline:'ماكينة تنعيم الجدران',body:'عرض اليوم'}});
+ await f.record('212600000004',91,{referral:{source_type:'post',headline:'Untrusted non-ad hint'}});
+ assert.equal((await f.pool.query("SELECT referral_text FROM meta_whatsapp_inbox WHERE phone='212600000003'")).rows[0].referral_text,'ماكينة تنعيم الجدران\nعرض اليوم');
+ assert.equal((await f.pool.query("SELECT referral_text FROM meta_whatsapp_inbox WHERE phone='212600000004'")).rows[0].referral_text,null);
  for(const [method,handlers]of f.middleware){assert.equal(handlers[0],f.auth);if(method.startsWith('POST'))assert.equal(handlers[1],f.origin);}
  }finally{await f.pg.close();}
 });

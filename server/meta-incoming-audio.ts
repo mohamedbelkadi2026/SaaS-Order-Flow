@@ -146,10 +146,12 @@ export async function processMetaAudioJob(job:any,connection:MetaConnection):Pro
     if(job.media_id)await sendMetaVoiceReply(job.store_id,job.phone,body);
   };
   if(job.media_id){
+    let salesContext:string|undefined;
     try {
       const settings=await storage.getAiSettings(job.store_id);
       if(!settings?.enabled){await finish('paused');return {consumed:true};}
       const context=await contextKey(job.store_id,job.phone,connection);
+      salesContext=context;
       if(JSON.parse(context)[3]===1){await finish('paused');return {consumed:true};}
       const key=settings.openrouterApiKey?.trim();if(!key)throw new AudioProcessingError('configuration');
       const text=await transcribeMetaAudio(connection,job.media_id,key);
@@ -162,7 +164,10 @@ export async function processMetaAudioJob(job:any,connection:MetaConnection):Pro
       return {consumed:false,body:text,voiceReply:true};
     }catch(error){
       await finish('audio_failed');
-      await reply(AUDIO_HELP).catch(()=>{});
+      // An unrecognized private voice note must never trigger an automated
+      // response. Help is only appropriate inside an existing order thread.
+      if(salesContext && JSON.parse(salesContext)[2]!=null && await contextKey(job.store_id,job.phone,connection)===salesContext)
+        await reply(AUDIO_HELP).catch(()=>{});
       const failure=audioFailure(error);
       console.warn('[META-AUDIO-FAILED]',JSON.stringify({storeId:job.store_id,...failure}));
       await storage.createAiLog({storeId:job.store_id,customerPhone:job.phone,role:'system',message:`Audio non traité : ${failure.stage}${'status' in failure && failure.status ? ` (HTTP ${failure.status})` : ''}. Le client peut renvoyer un vocal ou écrire son message.`}).catch(()=>{});

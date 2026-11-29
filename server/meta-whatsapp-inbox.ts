@@ -55,10 +55,12 @@ export async function recordMetaInboxMessage(c:MetaConnection,message:any,body:s
  const mediaId=/^\d{5,25}$/.test(String(media?.id || ''))?String(media.id):null;
  const text=body || (typeof media?.caption==='string'?media.caption:null) || `[${kind}]`;
  const sender=contacts.find(contact=>metaPhone(String(contact?.wa_id || ''))===phone)?.profile?.name;
- const result=await pool.query(`INSERT INTO meta_whatsapp_inbox(message_id,store_id,phone,body,media_id,media_mime,kind,sender_name,state)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(message_id) DO NOTHING RETURNING message_id`,
+ const referral=message.referral?.source_type==='ad'
+  ? [message.referral.headline,message.referral.body].filter(v=>typeof v==='string').join('\n').slice(0,2000):null;
+ const result=await pool.query(`INSERT INTO meta_whatsapp_inbox(message_id,store_id,phone,body,media_id,media_mime,kind,sender_name,state,referral_text)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(message_id) DO NOTHING RETURNING message_id`,
  [message.id,c.store_id,phone,text.slice(0,10000),mediaId,String(media?.mime_type || audio?.mime || '').slice(0,120)||null,kind,
- typeof sender==='string'?sender.slice(0,120):null,body || audio?'pending':'done']);
+ typeof sender==='string'?sender.slice(0,120):null,body || audio?'pending':'done',referral]);
  if(result.rowCount)broadcastToStore(c.store_id,'whatsapp_inbox',{phone});
 }
 

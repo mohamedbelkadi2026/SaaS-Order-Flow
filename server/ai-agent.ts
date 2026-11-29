@@ -1,3 +1,4 @@
+import {matchSalesEntryProduct} from './whatsapp-sales-entry';
 import {sendMetaVoiceReply} from './meta-voice-reply';
 import { handleOrderChange, orderOfferContext } from "./ai-order-changes";
 import {mediaRequest,explicitConfirmation,explicitProductSwitch,validatedDeliveryInfo,unverifiedConfirmationClaim} from './ai-order-guards';
@@ -886,7 +887,7 @@ function buildStepPrompt(
   const gender = detectGender(customerName ?? "");
   const address = getGenderAddress(gender);
 
-  const stockNote = ctx?.stockQty !== null
+  const stockNote = ctx?.stockQty != null
     ? (ctx!.stockQty! <= 0
         ? " (IMPORTANT: Stock is ZERO — do not promise delivery, say team will confirm availability)"
         : ctx!.stockQty! <= 5
@@ -1263,6 +1264,7 @@ export async function handleIncomingMessage(
   customerPhone: string,
   customerMessage: string,
   voiceReply = false,
+  adProductHint = "",
 ): Promise<void> {
   const queueReply = (store:number, phone:string, text:string) => queueWhatsApp(store,phone,text,voiceReply);
   // ── ALWAYS log + show incoming messages in Live Chat, regardless of AI key ──
@@ -1270,7 +1272,11 @@ export async function handleIncomingMessage(
   console.log(`[INCOMING MESSAGE]: "${customerMessage.substring(0, 100)}" | from: ${customerPhone} | store: ${storeId}`);
 
   try {
-    let conv = await storage.getActiveAiConversationByPhone(storeId, customerPhone);
+    let conv: AiConversation | undefined = await storage.getActiveAiConversationByPhone(storeId, customerPhone);
+    // Legacy chats can outlive a deleted test/order. Never run a context-free
+    // sales prompt: qualify a fresh product instead; preserve manual takeover.
+    const unlinkedConversation = conv && !conv.orderId && conv.isManual !== 1 ? conv : null;
+    if (unlinkedConversation) conv = undefined;
 
     // ── Auto-start / re-open conversation for customers who text without an active conv ──
     // Handles all order statuses so "expédié" / "livré" customers are NEVER routed to lead flow
@@ -1351,71 +1357,31 @@ export async function handleIncomingMessage(
           return;
         }
 
-        const normalize = normalizeForMatch;
-        const msgNorm = normalize(customerMessage);
-        const candidateProducts = await db.select({
+        // Only explicitly allowed catalog products can start automation.
+        // A greeting/personal message stays in the inbox without an AI reply
+        // or an empty order. Signed ad headlines may identify the product.
+        const matchText = [customerMessage, adProductHint].filter(Boolean).join("\n");
+        const candidateProducts = (await db.select({
           id: products.id, name: products.name, sellingPrice: products.sellingPrice, whatsappPrice: products.whatsappPrice,
           whatsappDescription: products.whatsappDescription,
           whatsappImageUrls: products.whatsappImageUrls,
           whatsappAudioUrls: products.whatsappAudioUrls,
           whatsappVideoUrls: products.whatsappVideoUrls,
-        }).from(products).where(eq(products.storeId, storeId));
-
-        let matchedProduct = candidateProducts.find(p => p.name && msgNorm.includes(normalize(p.name)));
-
-        if (!matchedProduct) {
-          // Try a fuzzy/descriptive match via the dedicated classifier
-          // before giving up — catches "بغيت شاحن ديال سيارة" type messages
-          // that don't literally contain the product's exact name.
-          const fuzzyName = await detectProductMentionAI(customerMessage, candidateProducts.map(p => p.name!), null, storeId);
-          if (fuzzyName) {
-            matchedProduct = candidateProducts.find(p => p.name === fuzzyName);
-          }
-        }
-
-        if (!aiProductsMatch(coldLeadSettings.enabledProductIds, [matchedProduct?.id ?? null])) return;
-
-        if (!matchedProduct) {
-          // Still couldn't identify a specific product — per explicit
-          // decision, NEVER silently drop a possible lead. Create a minimal
-          // order/conversation anyway (visible in Live Chat, "Produit non
-          // précisé") and ask which product they're interested in, rather
-          // than going silent (which was losing genuine leads whose message
-          // just didn't happen to match a catalog name exactly).
-          console.log(`[AI] First message from ${customerPhone} — no product matched even fuzzily, creating minimal lead and asking: "${customerMessage.slice(0, 80)}"`);
-          const coldLeadSettingsForAsk = await storage.getAiSettings(storeId);
-          if (!coldLeadSettingsForAsk?.enabled) return;
-
-          const minimalOrder = await storage.createOrder({
-            storeId,
-            orderNumber: `WA-${Date.now()}`,
-            customerName: "Client WhatsApp",
-            customerPhone,
-            customerCity: "",
-            customerAddress: "",
-            status: "nouveau",
-            source: "whatsapp",
-            totalPrice: 0,
-          } as any, [{
-            productId: null,
-            quantity: 1,
-            price: 0,
-            rawProductName: "Produit non précisé",
-            sku: "",
-            variantInfo: "",
-          }] as any);
-
-          const askConv = await reserveAiOutreach(storeId, minimalOrder.id, customerPhone, "");
-          if (!askConv) return;
-          conv = askConv;
-
-          await storage.createAiLog({ storeId, orderId: minimalOrder.id, customerPhone, role: "user", message: customerMessage });
-          const askProductMsg = "السلام عليكم! 😊 على أي منتوج بغيتي معلومات؟ عطيني سميتو باش نعاونوك.";
-          await queueReply(storeId, customerPhone, askProductMsg);
-          await storage.createAiLog({ storeId, orderId: minimalOrder.id, customerPhone, role: "assistant", message: askProductMsg });
-          await storage.updateAiConversationLastMessage(askConv.id, askProductMsg);
-          broadcastToStore(storeId, "message", { conversationId: askConv.id, role: "assistant", content: askProductMsg, ts: Date.now() });
-          return;
+        }).from(products).where(eq(products.storeId, storeId)))
+          .filter(p => aiProductsMatch(coldLeadSettings.enabledProductIds, [p.id]));
+        const matchedProduct = await matchSalesEntryProduct(matchText, candidateProducts,
+          names => detectProductMentionAI(matchText, names, null, storeId));
+        if (!matchedProduct) return;
+        if (unlinkedConversation) {
+          // Retire only this obsolete sales thread after qualification so its
+          // old lead flag cannot reserve the phone forever. A concurrent
+          // manual takeover or order attachment must win over this restart.
+          const retired = await db.update(aiConversations).set({status:"closed"}).where(and(
+            eq(aiConversations.id,unlinkedConversation.id),eq(aiConversations.storeId,storeId),
+            sql`${aiConversations.orderId} IS NULL`,sql`coalesce(${aiConversations.isManual},0)=0`,
+            sql`${aiConversations.status} IN ('active','confirmed')`,
+          )).returning({id:aiConversations.id});
+          if (!retired.length) return;
         }
 
         console.log(`[AI] Cold lead from ${customerPhone} — matched product "${matchedProduct.name}" (id=${matchedProduct.id}), creating order`);
