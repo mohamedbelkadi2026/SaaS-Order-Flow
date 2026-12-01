@@ -2583,7 +2583,7 @@ export async function registerRoutes(
       }
 
       // ── Pre-load everything needed for the background job ────────
-      type ShipResult = { orderId: number; orderNumber?: string; trackingNumber?: string; labelLink?: string; status: 'shipped' | 'failed'; error?: string; warning?: string };
+      type ShipResult = { orderId: number; orderNumber?: string; trackingNumber?: string; labelLink?: string; status: 'shipped' | 'failed'; error?: string; warning?: string; httpStatus?: number; permanent?: boolean };
       const total = eligible.length + blockedOrders.length;
 
       // Pre-load all active carrier accounts for smart city-based dispatch
@@ -3080,7 +3080,9 @@ export async function registerRoutes(
                   action: 'shipping_sent', status: 'fail',
                   message: `❌ Commande #${ref} refusée (HTTP ${httpCode}): ${errMsg}`,
                 }));
-                results.push({ orderId: order.id, orderNumber: (order as any).orderNumber, status: 'failed', error: errMsg });
+                results.push({ orderId: order.id, orderNumber: (order as any).orderNumber, status: 'failed', error: errMsg,
+                  ...(outcome.status === 'fulfilled' ? { httpStatus: outcome.value?.httpStatus, permanent: outcome.value?.permanent } : {}),
+                });
                 failedCount++;
               }
             });

@@ -1205,7 +1205,7 @@ app.use((req, res, next) => {
       for (const account of accounts) {
         const storeId = (account as any).storeId;
         const apiKey  = (account as any).apiKey;
-        if (!apiKey) continue;
+        if (!apiKey || account.isActive !== 1) continue;
         const allOrders = await st.getCarrierOrdersForSync(storeId, 'waselex');
         const toSync = allOrders.filter((o: any) =>
           o.trackNumber &&
@@ -1217,7 +1217,8 @@ app.use((req, res, next) => {
         const { results, error } = await trackWaselexShipments(toSync.map((o: any) => o.trackNumber!), apiKey);
         if (error === 'WASELEX_401') {
           console.error(`[WSLX-AUTO-SYNC][${label}] store=${storeId}: clé API invalide — reconnectez Waselex.`);
-          continue;
+        } else if (error) {
+          console.warn(`[WSLX-AUTO-SYNC][${label}] store=${storeId}: ${error} — remaining batches skipped; completed reads only.`);
         }
         for (const order of toSync) {
           try {

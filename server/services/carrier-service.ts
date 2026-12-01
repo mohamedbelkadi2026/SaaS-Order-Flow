@@ -18,6 +18,7 @@ import { ozonShippingRejection, resolveOzonRejectedCity, verifiedOzonParcel } fr
 
 import axios, { AxiosError } from "axios";
 import { ameexHttp } from "./carriers/ameex-http";
+import { readWaselexTrackingBatches } from "./carriers/waselex-tracking-batches";
 import { nearyaHttp } from "./carriers/nearya-http";
 import { isNearyaNetworkError } from "./carriers/nearya-traffic";
 import https from "https";
@@ -2085,7 +2086,7 @@ if (providerKey === 'nearya') {
     if (httpSt >= 400) {
       const errMsg = extractCarrierErrorMsg(rb) || `HTTP ${httpSt}`;
       console.error(`${tag} ❌ Ameex rejected (HTTP ${httpSt}): ${errMsg}`);
-      return { success: false, httpStatus: httpSt, rawResponse: rb, error: `[HTTP ${httpSt}] ${errMsg}`, carrierMessage: errMsg };
+      return { success: false, httpStatus: httpSt, rawResponse: rb, error: `[HTTP ${httpSt}] ${errMsg}`, carrierMessage: errMsg, permanent: httpSt >= 400 && httpSt < 500 && httpSt !== 429 };
     }
     const logicalError = detectLogicalError(rb);
     if (logicalError) {
@@ -3865,43 +3866,31 @@ export async function trackWaselexShipments(
   apiKey: string,
 ): Promise<{ results: Map<string, { status: string | null; rawStatus: string; statusLabel: string | null; deliveryFee: number | null }>; error?: string }> {
   const results = new Map<string, { status: string | null; rawStatus: string; statusLabel: string | null; deliveryFee: number | null }>();
-  if (!trackingCodes.length) return { results };
-  const BATCH = 100;
-  for (let i = 0; i < trackingCodes.length; i += BATCH) {
-    const batch = trackingCodes.slice(i, i + BATCH);
+  const { orders: rows, error } = await readWaselexTrackingBatches(trackingCodes, async (batch, index) => {
     const url = `${WASELEX_API_BASE}/orders/status?tracking_code=${encodeURIComponent(batch.join(','))}&per_page=200`;
-    console.log(`[WSLX-TRACK] batch ${i / BATCH + 1} — ${batch.length} code(s) → GET /orders/status`);
-    try {
-      const resp = await axios.get(url, {
-        headers: { 'X-Api-Key': apiKey, 'Accept': 'application/json' },
-        timeout: 20000,
-        validateStatus: () => true,
-      });
-      if (resp.status === 401) {
-        console.error(`[WSLX-TRACK] 401 — clé API invalide ou compte non approuvé`);
-        return { results, error: 'WASELEX_401' };
-      }
-      if (resp.status >= 400) {
-        console.error(`[WSLX-TRACK] HTTP ${resp.status}: ${JSON.stringify(resp.data).slice(0, 200)}`);
-        continue; // batch suivant — erreur transitoire probable
-      }
-      const list = Array.isArray(resp.data?.orders) ? resp.data.orders : [];
-      for (const o of list) {
-        const code = o?.tracking_code;
-        if (!code) continue;
-        const rawStatus = String(o.status || '');
-        results.set(String(code), {
-          status:      mapWaselexStatus(rawStatus),
-          rawStatus,
-          statusLabel: o.status_label || null,
-          deliveryFee: typeof o.delivery_fee === 'number' ? Math.round(o.delivery_fee * 100) : null,
-        });
-      }
-    } catch (err: any) {
-      console.error(`[WSLX-TRACK] Network error: ${err?.message}`);
+    console.log(`[WSLX-TRACK] batch ${index + 1} — ${batch.length} code(s) → GET /orders/status`);
+    const response = await axios.get(url, {
+      headers: { 'X-Api-Key': apiKey, 'Accept': 'application/json' },
+      timeout: 20000,
+      validateStatus: () => true,
+    });
+    if (response.status >= 400) {
+      console.error(`[WSLX-TRACK] HTTP ${response.status}: ${JSON.stringify(response.data).slice(0, 200)}`);
     }
+    return response;
+  });
+  for (const row of rows) {
+    if (!row?.tracking_code) continue;
+    const rawStatus = String(row.status || '');
+    results.set(String(row.tracking_code), {
+      status: mapWaselexStatus(rawStatus),
+      rawStatus,
+      statusLabel: row.status_label || null,
+      deliveryFee: typeof row.delivery_fee === 'number' ? Math.round(row.delivery_fee * 100) : null,
+    });
   }
-  return { results };
+  if (error) console.warn(`[WSLX-TRACK] Remaining batches suspended: ${error}`);
+  return { results, ...(error ? { error } : {}) };
 }
 
 /**
