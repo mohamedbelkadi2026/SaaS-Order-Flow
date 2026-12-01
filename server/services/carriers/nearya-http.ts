@@ -1,4 +1,5 @@
 import axios, { type AxiosAdapter } from 'axios';
+import { createNearyaRelayAgent, nearyaRelayConfig } from './nearya-relay-agent';
 import { isNearyaNetworkError, nearyaRetryAfterMs, NearyaTrafficGate } from './nearya-traffic';
 
 // One provider-local queue prevents bulk shipping and tracking from producing
@@ -6,6 +7,8 @@ import { isNearyaNetworkError, nearyaRetryAfterMs, NearyaTrafficGate } from './n
 // Credentials, payloads, TLS and request timeouts stay at existing call sites.
 export function createNearyaHttpClient(options: { adapter?: AxiosAdapter; gate?: NearyaTrafficGate } = {}) {
   const client = axios.create();
+  const relay = nearyaRelayConfig();
+  if (relay) client.defaults.httpsAgent = createNearyaRelayAgent(relay);
   const adapter = options.adapter ?? axios.getAdapter(client.defaults.adapter!);
   const gate = options.gate ?? new NearyaTrafficGate();
   client.defaults.adapter = config => gate.run(async () => {
