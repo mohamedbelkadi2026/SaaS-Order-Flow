@@ -1,3 +1,4 @@
+import { shippingAccountMatches } from "./services/carriers/account-scope";
 import { saveStockVariants } from "./services/save-stock-variants";
 import { registerMetaWhatsappRoutes } from "./meta-whatsapp-routes";
 import { getMetaConnection } from "./meta-whatsapp-service";
@@ -2519,7 +2520,10 @@ export async function registerRoutes(
       let pinnedCreds: Record<string, any> | null = null;
       if (accountId) {
         const pinned = await storage.getCarrierAccount(Number(accountId));
-        if (pinned && pinned.storeId === storeId && pinned.isActive === 1) {
+        if (!shippingAccountMatches(pinned, storeId, provider)) {
+          return res.status(400).json({ message: "Le compte sélectionné ne correspond pas au transporteur, est inactif ou n'est plus accessible. Sélectionnez à nouveau votre compte transporteur." });
+        }
+        if (pinned) {
           const ps = (pinned.settings as any) || {};
           pinnedCreds = {
             id:               pinned.id,
