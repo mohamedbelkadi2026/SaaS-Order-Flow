@@ -1,3 +1,4 @@
+import { canOfferShippingRetry } from "@shared/shipping-retry";
 import { expressRelaisOrderStatusText } from "@shared/express-relais-status";
 import { ozonShippingRejection } from "@shared/ozon-shipping";
 import { senditOrderStatusText } from "@shared/sendit-status";
@@ -967,7 +968,7 @@ export default function Orders() {
   const [shipProgress, setShipProgress] = useState<{
     active: boolean; done: number; total: number; shipped: number; failed: number; provider: string;
     retries?: number;
-    results?: { orderId: number; orderNumber?: string; status: 'shipped' | 'failed'; error?: string; warning?: string }[];
+    results?: { orderId: number; orderNumber?: string; status: 'shipped' | 'failed'; error?: string; warning?: string; httpStatus?: number; permanent?: boolean }[];
   } | null>(null);
 
   const [ameexShipOrderId, setAmeexShipOrderId] = useState<number | null>(null);
@@ -3520,6 +3521,7 @@ export default function Orders() {
               /codeApi\s*[:=() ]+\s*999|une erreur interne est survenue|vérifiez d'abord si elle existe|ne relancez pas l'expédition/i.test(r.error || '')
             );
             const transient          = failures.filter(r =>
+              canOfferShippingRetry(r) &&
               // Express Relais codeApi 999 is ambiguous: even the explicit
               // 999 matcher can vary across upstream error translations.
               // Never offer a blind retry for this carrier in this dialog.
