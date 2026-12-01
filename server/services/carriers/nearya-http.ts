@@ -1,6 +1,31 @@
-import axios from "axios";
+import axios, { type AxiosAdapter } from 'axios';
+import { isNearyaNetworkError, nearyaRetryAfterMs, NearyaTrafficGate } from './nearya-traffic';
 
-// This carrier owns its HTTP defaults and interceptors. Never put account
-// credentials here: they belong to each individual request, including retries.
-// Keep payloads, endpoints, TLS policy and timeouts at the existing call sites.
-export const nearyaHttp = axios.create();
+// One provider-local queue prevents bulk shipping and tracking from producing
+// bursts together. Other carriers keep their own clients and are never queued.
+// Credentials, payloads, TLS and request timeouts stay at existing call sites.
+export function createNearyaHttpClient(options: { adapter?: AxiosAdapter; gate?: NearyaTrafficGate } = {}) {
+  const client = axios.create();
+  const adapter = options.adapter ?? axios.getAdapter(client.defaults.adapter!);
+  const gate = options.gate ?? new NearyaTrafficGate();
+  client.defaults.adapter = config => gate.run(async () => {
+    try {
+      const response = await adapter(config);
+      if (response.status === 429) {
+        gate.pause(nearyaRetryAfterMs(response.headers?.['retry-after'], Date.now()));
+      }
+      return response;
+    } catch (error: any) {
+      if (error?.response?.status === 429) {
+        gate.pause(nearyaRetryAfterMs(error.response.headers?.['retry-after'], Date.now()));
+      } else if (isNearyaNetworkError(error)) {
+        // A failed link must not be hammered by thousands of tracking requests.
+        gate.pause(60_000);
+      }
+      throw error;
+    }
+  });
+  return client;
+}
+
+export const nearyaHttp = createNearyaHttpClient();

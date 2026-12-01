@@ -1459,6 +1459,9 @@ app.use((req, res, next) => {
             }
             if (r.error) {
               console.warn(`[NEARYA-AUTO-SYNC][${label}] store=${storeId} order=${(order as any).orderNumber}: tracking failed: ${r.error}`);
+              // Preserve all parcel statuses and let the next scheduled run
+              // resume; never hammer a rate-limited or unreachable NearYa API.
+              if (/^NEARYA_(COOLDOWN|UNAVAILABLE):/.test(r.error)) break;
               continue;
             }
             const carrierStatusChanged = !!r.label && r.label !== (order as any).commentStatus;

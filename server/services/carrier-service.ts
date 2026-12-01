@@ -19,6 +19,7 @@ import { ozonShippingRejection, resolveOzonRejectedCity, verifiedOzonParcel } fr
 import axios, { AxiosError } from "axios";
 import { ameexHttp } from "./carriers/ameex-http";
 import { nearyaHttp } from "./carriers/nearya-http";
+import { isNearyaNetworkError } from "./carriers/nearya-traffic";
 import https from "https";
 import { db, pool } from "../db";
 import { orderItems, vitipsCities, senditDistricts, senditPriceRef } from "@shared/schema";
@@ -1583,7 +1584,7 @@ if (providerKey === 'nearya') {
     const nMode   = nSet.nearyaFulfillmentMode === 'store' ? 'store' : 'simple';
     const r = await createNearyaParcel(input, { apiKey: nKey, apiSecret: nId, businessId: nBiz, mode: nMode });
     if (r.error) {
-      return { success: false, error: r.error, carrierMessage: r.error, httpStatus: 0, rawResponse: null, permanent: r.permanent };
+      return { success: false, error: r.error, carrierMessage: r.error, httpStatus: r.httpStatus ?? 0, rawResponse: null, permanent: r.permanent };
     }
     return { success: true, trackingNumber: r.trackingNumber!, deliveryFee: r.deliveryFee ?? undefined };
   }
@@ -4452,7 +4453,7 @@ export async function syncSenditDistricts(
 export async function createNearyaParcel(
   input: CarrierShipInput,
   creds: { apiKey: string; apiSecret: string; businessId: string; mode?: 'simple' | 'store' },
-): Promise<{ trackingNumber?: string; deliveryFee?: number; error?: string; permanent?: boolean }> {
+): Promise<{ trackingNumber?: string; deliveryFee?: number; error?: string; permanent?: boolean; httpStatus?: number }> {
   const tag = '[NEARYA]';
 
   if (!creds.apiKey || !creds.apiSecret) {
@@ -4528,7 +4529,9 @@ export async function createNearyaParcel(
         };
       }
 
-      return { error: `Nearya: ${msg}`, permanent: res.status === 401 || res.status === 403 || res.status === 422 };
+      // A 429 is a carrier refusal: do not immediately replay the POST.
+      // The NearYa HTTP gate also pauses queued shipments and tracking reads.
+      return { error: `Nearya: ${msg}`, httpStatus: res.status, permanent: [401, 403, 422, 429].includes(res.status) };
     }
 
     // /region turned out to nest its payload two levels under { status,
@@ -4637,6 +4640,13 @@ export async function createNearyaParcel(
   } catch (err: any) {
     const msg = err?.response?.data?.message || err?.message || String(err);
     console.error(`${tag} ❌ ${msg}`);
+    if (err?.code === 'NEARYA_COOLDOWN') {
+      return { error: msg, permanent: true, httpStatus: 429 };
+    }
+    if (isNearyaNetworkError(err)) {
+      // Creation may have reached NearYa even if its response was lost.
+      return { error: `Nearya: ${msg}. Vérifiez si ce colis existe sur le portail NearYa avant de réexpédier pour éviter un doublon.`, permanent: true, httpStatus: 0 };
+    }
     return { error: `Nearya: ${msg}` };
   }
 }
@@ -4779,6 +4789,7 @@ export async function trackNearyaParcel(
       timeout: 20000,
       validateStatus: () => true,
     });
+    if (res.status === 429) return { status: null, label: '', error: 'NEARYA_COOLDOWN: HTTP 429 — suivi suspendu temporairement' };
     if (res.status === 401 || res.status === 403) return { status: null, label: '', error: 'NEARYA_401' };
     if (res.status < 200 || res.status >= 300) {
       const snippet = JSON.stringify(res.data ?? null).slice(0, 300);
@@ -4917,7 +4928,7 @@ export async function trackNearyaParcel(
     const mapped = mapNearyaStatus(rawStatus);
     return { status: mapped.status, label: mapped.label };
   } catch (err: any) {
-    return { status: null, label: '', error: err?.message || String(err) };
+    return { status: null, label: '', error: isNearyaNetworkError(err) ? `NEARYA_UNAVAILABLE: ${err?.message || err?.code}` : err?.message || String(err) };
   }
 }
 
