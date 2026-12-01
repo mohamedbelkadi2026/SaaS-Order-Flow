@@ -17,6 +17,8 @@ import { ozonShippingRejection, resolveOzonRejectedCity, verifiedOzonParcel } fr
  */
 
 import axios, { AxiosError } from "axios";
+import { ameexHttp } from "./carriers/ameex-http";
+import { nearyaHttp } from "./carriers/nearya-http";
 import https from "https";
 import { db, pool } from "../db";
 import { orderItems, vitipsCities, senditDistricts, senditPriceRef } from "@shared/schema";
@@ -2058,7 +2060,7 @@ if (providerKey === 'nearya') {
     }));
 
     console.log(`[AMEEX-REQUEST] url=${apiUrl} method=POST contentType=multipart/form-data businessLen=${businessValue.length} apiKeyLen=${(apiKey || '').length}`);
-    const resp = await axios.post(apiUrl, fd, {
+    const resp = await ameexHttp.post(apiUrl, fd, {
       headers: {
         ...fd.getHeaders(),        // multipart/form-data + correct boundary
         // Send auth token under multiple header names — different Ameex API
@@ -4495,7 +4497,7 @@ export async function createNearyaParcel(
   console.log(`${tag} PAYLOAD:\n${JSON.stringify(body, null, 2)}`);
 
   try {
-    const res = await axios.post(url, body, {
+    const res = await nearyaHttp.post(url, body, {
       headers: {
         'x-api-id':     creds.apiSecret,   // Compte / Client ID
         'x-api-key':    creds.apiKey,
@@ -4647,7 +4649,7 @@ export async function fetchNearyaRegions(
   creds: { apiKey: string; apiSecret: string },
 ): Promise<{ regions: Array<{ id: string; name: string }>; error?: string }> {
   try {
-    const res = await axios.get(NEARYA_API.regions, {
+    const res = await nearyaHttp.get(NEARYA_API.regions, {
       headers: { 'x-api-id': creds.apiSecret, 'x-api-key': creds.apiKey, 'Accept': 'application/json' },
       timeout: 20000,
       validateStatus: () => true,
@@ -4771,7 +4773,7 @@ export async function trackNearyaParcel(
     const url = `${NEARYA_API.status}?${new URLSearchParams(params)}`;
     console.log(`[NEARYA-TRACK] GET ${url}`);
 
-    const res = await axios.get(NEARYA_API.status, {
+    const res = await nearyaHttp.get(NEARYA_API.status, {
       params,
       headers: { 'x-api-id': creds.apiSecret, 'x-api-key': creds.apiKey, 'Accept': 'application/json' },
       timeout: 20000,
