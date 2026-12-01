@@ -18104,6 +18104,18 @@ function ensureHeaders(sheet) {
         ? resolveAmeexStockLines(order, creds)
         : null;
 
+      let singleNearyaRegionId: string | undefined;
+      if (provider.toLowerCase() === 'nearya') {
+        const region = await storage.resolveNearyaRegion(matchedCity);
+        if (!region) {
+          return res.status(422).json({
+            message: `Nearya: Ville « ${matchedCity} » non reconnue. Synchronisez les régions Nearya puis réessayez.`,
+            carrierMessage: 'Nearya region not found',
+          });
+        }
+        singleNearyaRegionId = region.regionId;
+      }
+
       const shipResult = await shipOrderToCarrier(provider, creds, {
         customerName:     order.customerName,
         phone:            order.customerPhone,
