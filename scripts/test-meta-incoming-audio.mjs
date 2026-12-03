@@ -1,3 +1,5 @@
+import {migrateMetaFixture} from './meta-multi-number-fixture.mjs';
+import {currentMetaSender,withMetaSender,withoutMetaSender} from '../server/meta-sender-context.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -11,7 +13,7 @@ const guards=vm.runInNewContext(clean(await read('server/ai-order-guards.ts'))+'
 const source=await read('server/meta-incoming-audio.ts');
 const schema=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(await read('server/meta-whatsapp-schema.ts'))).toString('base64'));
 async function fixture(){
- const pg=new PGlite();await pg.exec('CREATE TABLE stores(id int PRIMARY KEY);CREATE TABLE orders(id int PRIMARY KEY);INSERT INTO stores VALUES(37),(99);CREATE TABLE ai_conversations(id int,store_id int,order_id int,customer_phone text,status text,is_manual int);INSERT INTO ai_conversations VALUES(1,37,501,\'212601687137\',\'active\',0);');await pg.exec(schema.META_WHATSAPP_SCHEMA_SQL);await pg.exec(schema.META_WHATSAPP_SCHEMA_SQL);
+ const pg=new PGlite();await pg.exec('CREATE TABLE stores(id int PRIMARY KEY);CREATE TABLE orders(id int PRIMARY KEY);INSERT INTO stores VALUES(37),(99);CREATE TABLE ai_conversations(id int,store_id int,order_id int,customer_phone text,status text,is_manual int);INSERT INTO ai_conversations VALUES(1,37,501,\'212601687137\',\'active\',0);');await pg.exec(schema.META_WHATSAPP_SCHEMA_SQL);await pg.exec(schema.META_WHATSAPP_SCHEMA_SQL);await migrateMetaFixture(pg);await pg.exec("UPDATE ai_conversations SET meta_phone_number_id='111111';ALTER TABLE meta_whatsapp_inbox ALTER COLUMN phone_number_id SET DEFAULT '111111'");
  const pool={query:async(sql,args)=>{const r=await pg.query(sql,args);return {...r,rowCount:r.affectedRows || r.rows.length};}};
  const requests=[],sent=[],logs=[],removed=[];const audio=Buffer.from('fixture audio');
  const settings={enabled:1,openrouterApiKey:'store37-or-key'};

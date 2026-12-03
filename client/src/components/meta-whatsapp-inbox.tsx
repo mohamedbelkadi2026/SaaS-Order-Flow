@@ -1,3 +1,4 @@
+import {useMetaNumbers} from './meta-whatsapp-numbers';
 import {useEffect,useRef,useState} from 'react';
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
 import {ArrowLeft,Loader2,MessageCircle,RefreshCw,Send} from 'lucide-react';
@@ -12,38 +13,40 @@ async function request<T>(url:string,options?:RequestInit):Promise<T>{
 const post=(url:string,body:unknown)=>request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 const time=(at:string)=>new Date(at).toLocaleString('fr-MA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 export default function MetaWhatsappInbox(){
+ const {data:numberList}=useMetaNumbers();const [selectedId,setSelectedId]=useState('');const senderId=selectedId||numberList?.numbers.find(n=>n.isDefault)?.phoneNumberId||numberList?.numbers[0]?.phoneNumberId||'';
  const qc=useQueryClient();const [phone,setPhone]=useState<string|null>(null),[search,setSearch]=useState(''),[searchQuery,setSearchQuery]=useState('');
  const [filter,setFilter]=useState<'all'|'unread'|'direct'|'order'>('all');const [draft,setDraft]=useState('');
  const [older,setOlder]=useState<Message[]>([]),[cursor,setCursor]=useState<{before:string;beforeId:string}|null>(null);
  const [oldError,setOldError]=useState(''),[loadingOlder,setLoadingOlder]=useState(false);
- const selectedRef=useRef(phone);selectedRef.current=phone;const key=useRef(crypto.randomUUID());const bottom=useRef<HTMLDivElement>(null);
+ const threadKey=senderId+':'+phone;const selectedRef=useRef(threadKey);selectedRef.current=threadKey;const key=useRef(crypto.randomUUID());const bottom=useRef<HTMLDivElement>(null);
  useEffect(()=>{const timer=setTimeout(()=>setSearchQuery(search),250);return()=>clearTimeout(timer);},[search]);
- const chats=useQuery({queryKey:['/api/automation/meta/inbox/chats',searchQuery],queryFn:()=>request<{chats:Chat[];connected:boolean;limit:number}>(`/api/automation/meta/inbox/chats?search=${encodeURIComponent(searchQuery)}`),refetchInterval:10000});
- const history=useQuery({queryKey:['/api/automation/meta/inbox/messages',phone],queryFn:()=>request<History>(`/api/automation/meta/inbox/messages?phone=${phone}`),enabled:!!phone,refetchInterval:5000});
+ const chats=useQuery({enabled:!!senderId,queryKey:['/api/automation/meta/inbox/chats',senderId,searchQuery],queryFn:()=>request<{chats:Chat[];connected:boolean;limit:number}>(`/api/automation/meta/inbox/chats?senderId=${senderId}&search=${encodeURIComponent(searchQuery)}`),refetchInterval:10000});
+ const history=useQuery({queryKey:['/api/automation/meta/inbox/messages',senderId,phone],queryFn:()=>request<History>(`/api/automation/meta/inbox/messages?senderId=${senderId}&phone=${phone}`),enabled:!!phone,refetchInterval:5000});
  const refresh=()=>{qc.invalidateQueries({queryKey:['/api/automation/meta/inbox/chats']});qc.invalidateQueries({queryKey:['/api/automation/meta/inbox/messages']});};
  useEffect(()=>{
   const events=new EventSource('/api/automation/events',{withCredentials:true});
   const update=()=>refresh();events.addEventListener('whatsapp_inbox',update);events.addEventListener('meta_message_status',update);events.onopen=update;
   return()=>events.close();
  },[]);
- const send=useMutation({mutationFn:(input:{phone:string;message:string;requestId:string})=>post('/api/automation/meta/inbox/messages',input),retry:false,
-  onSuccess:(_,input)=>{if(selectedRef.current===input.phone){setDraft(current=>current===input.message?'':current);key.current=crypto.randomUUID();}refresh();},onSettled:()=>refresh()});
- useEffect(()=>{setDraft('');setOlder([]);setCursor(null);setOldError('');key.current=crypto.randomUUID();send.reset();},[phone]);
- useEffect(()=>{if(phone && history.data?.readThrough)post('/api/automation/meta/inbox/read',{phone,through:history.data.readThrough}).then(()=>qc.invalidateQueries({queryKey:['/api/automation/meta/inbox/chats']})).catch(()=>{});},[phone,history.data?.readThrough]);
+ const send=useMutation({mutationFn:(input:{phone:string;message:string;requestId:string;senderId:string})=>post('/api/automation/meta/inbox/messages',input),retry:false,
+  onSuccess:(_,input)=>{if(selectedRef.current===input.senderId+':'+input.phone){setDraft(current=>current===input.message?'':current);key.current=crypto.randomUUID();}refresh();},onSettled:()=>refresh()});
+ useEffect(()=>{setDraft('');setOlder([]);setCursor(null);setOldError('');key.current=crypto.randomUUID();send.reset();},[phone,senderId]);
+ useEffect(()=>{if(phone && history.data?.readThrough)post('/api/automation/meta/inbox/read',{phone,senderId,through:history.data.readThrough}).then(()=>qc.invalidateQueries({queryKey:['/api/automation/meta/inbox/chats']})).catch(()=>{});},[phone,senderId,history.data?.readThrough]);
  useEffect(()=>{bottom.current?.scrollIntoView({block:'nearest'});},[phone,history.data?.messages.at(-1)?.id]);
  const current=chats.data?.chats.find(c=>c.id===phone);
  const list=(chats.data?.chats || []).filter(c=>filter==='all' || filter==='unread'&&c.unreadCount>0 || c.origin===filter);
  const merged=Array.from(new Map([...older,...(history.data?.messages || [])].map(m=>[m.id,m])).values()).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
  const loadOlder=async()=>{
-  if(!phone || loadingOlder)return;const selected=phone;
+  if(!phone || loadingOlder)return;const selected=phone,selectedThread=threadKey;
   const before=cursor || (history.data?.before&&history.data?.beforeId?{before:history.data.before,beforeId:history.data.beforeId}:null);if(!before)return;
   setLoadingOlder(true);setOldError('');try{
-   const page=await request<History>(`/api/automation/meta/inbox/messages?phone=${selected}&before=${encodeURIComponent(before.before)}&beforeId=${encodeURIComponent(before.beforeId)}`);
-   if(selectedRef.current===selected){setOlder(old=>[...page.messages,...old]);setCursor(page.hasMore&&page.before&&page.beforeId?{before:page.before,beforeId:page.beforeId}:{before:'',beforeId:''});}
-  }catch(e){if(selectedRef.current===selected)setOldError((e as Error).message);}finally{setLoadingOlder(false);}
+   const page=await request<History>(`/api/automation/meta/inbox/messages?senderId=${senderId}&phone=${selected}&before=${encodeURIComponent(before.before)}&beforeId=${encodeURIComponent(before.beforeId)}`);
+   if(selectedRef.current===selectedThread){setOlder(old=>[...page.messages,...old]);setCursor(page.hasMore&&page.before&&page.beforeId?{before:page.before,beforeId:page.beforeId}:{before:'',beforeId:''});}
+  }catch(e){if(selectedRef.current===selectedThread)setOldError((e as Error).message);}finally{setLoadingOlder(false);}
  };
  return <div className="space-y-3">
   <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-bold text-zinc-800">Messages WhatsApp</h2><p className="text-xs text-zinc-500">Tous les messages reçus sur votre numéro officiel. L’IA démarre sur un produit autorisé ou un message publicitaire qui l’identifie ; les messages personnels restent dans la boîte de réception.</p></div><button type="button" aria-label="Actualiser la messagerie" onClick={refresh} className="rounded-lg border bg-white p-2"><RefreshCw className={`h-4 w-4 ${chats.isFetching?'animate-spin':''}`}/></button></div>
+  {!!numberList?.numbers.length&&<label className="block text-sm font-medium">Boîte de réception<select aria-label="Numéro de la boîte WhatsApp" value={senderId} onChange={e=>{setSelectedId(e.target.value);setPhone(null);}} className="ml-3 rounded-lg border bg-white p-2">{numberList.numbers.map(n=><option key={n.phoneNumberId} value={n.phoneNumberId}>{n.displayPhone||n.phoneNumberId}{n.isDefault?' · Par défaut':''}{!n.active?' · Déconnecté':''}</option>)}</select></label>}
   {chats.data && !chats.data.connected&&<p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Connectez votre numéro dans Connexion WhatsApp pour recevoir les nouveaux messages et répondre. L’historique déjà reçu reste consultable.</p>}
   <div className="grid h-[74vh] min-h-[500px] grid-cols-1 overflow-hidden rounded-2xl border bg-white md:grid-cols-[340px_minmax(0,1fr)]">
    <aside className={`${phone?'hidden md:flex':'flex'} min-h-0 flex-col border-r`}>
@@ -77,7 +80,7 @@ export default function MetaWhatsappInbox(){
      </div>
      {history.data&&!history.data.windowOpen&&<p className="bg-amber-50 px-4 py-2 text-xs text-amber-800">La fenêtre de réponse de 24 h est fermée. Attendez un nouveau message du client ou utilisez un modèle approuvé.</p>}
      {send.isError&&<p role="alert" className="bg-red-50 px-4 py-2 text-sm text-red-700">{send.error.message}</p>}
-     <form className="flex items-end gap-2 border-t bg-white p-3" onSubmit={e=>{e.preventDefault();if(draft.trim()&&!send.isPending)send.mutate({phone,message:draft,requestId:key.current});}}>
+     <form className="flex items-end gap-2 border-t bg-white p-3" onSubmit={e=>{e.preventDefault();if(draft.trim()&&!send.isPending)send.mutate({phone,senderId,message:draft,requestId:key.current});}}>
       <textarea aria-label="Réponse WhatsApp" placeholder="Répondre au client… (pause IA de 10 min)" value={draft} onChange={e=>{setDraft(e.target.value);key.current=crypto.randomUUID();send.reset();}} maxLength={4096} rows={2} disabled={!chats.data?.connected||!history.data?.windowOpen||send.isPending} className="min-w-0 flex-1 resize-none rounded-xl border p-3 text-sm disabled:opacity-50"/>
       <button type="submit" aria-label="Envoyer la réponse WhatsApp" disabled={!draft.trim()||send.isPending||!chats.data?.connected||!history.data?.windowOpen} className="rounded-xl bg-emerald-700 p-3 text-white disabled:opacity-50">{send.isPending?<Loader2 className="h-5 w-5 animate-spin"/>:<Send className="h-5 w-5"/>}</button>
      </form>

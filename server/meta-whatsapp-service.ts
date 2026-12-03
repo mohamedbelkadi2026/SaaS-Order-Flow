@@ -1,3 +1,4 @@
+import {currentMetaSender,withMetaSender} from './meta-sender-context';
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -7,20 +8,27 @@ import {prepareMetaMedia,MetaMediaError} from './meta-media';
 import { encrypt, decrypt } from './crypto';
 import { metaGraph, metaPhone, MetaApiError, metaTemplate, usableMetaOrderTemplate, metaTokenMetadata, metaConnectionHealth, META_ORDER_TEMPLATE_BODY, META_ORDER_BUTTONS } from './meta-whatsapp-core';
 
-export interface MetaConnection {voice_replies?:boolean;store_id:number;waba_id:string;phone_number_id:string;display_phone:string;token_cipher:string;active:boolean;template_name:string;template_language:string;template_status?:string;template_checked_at?:string|null;template_error?:string|null;token_valid?:boolean|null;token_checked_at?:string|null;token_expires_at?:string|null;data_access_expires_at?:string|null;}
+export interface MetaConnection {is_default?:boolean;voice_replies?:boolean;store_id:number;waba_id:string;phone_number_id:string;display_phone:string;token_cipher:string;active:boolean;template_name:string;template_language:string;template_status?:string;template_checked_at?:string|null;template_error?:string|null;token_valid?:boolean|null;token_checked_at?:string|null;token_expires_at?:string|null;data_access_expires_at?:string|null;}
 export interface MetaOutcome {error?:string;uncertain?:boolean;messageId?:string;requestKey?:string;}
-export async function getMetaConnection(storeId:number):Promise<MetaConnection|null> {
+export async function getMetaConnection(storeId:number,phoneNumberId?:string):Promise<MetaConnection|null> {
  if (!Number.isSafeInteger(storeId) || storeId<=0) throw new Error('Magasin invalide.');
- try { return (await pool.query('SELECT * FROM meta_whatsapp_connections WHERE store_id=$1',[storeId])).rows[0] || null; }
- catch(error:any) { if(error?.code==='42P01')return null;throw error; }
+ const selected=phoneNumberId ?? currentMetaSender(storeId);
+ if(selected && !/^\d{5,25}$/.test(selected))throw new Error('Connexion WhatsApp invalide.');
+ try {
+  const row=(await pool.query('SELECT * FROM meta_whatsapp_connections WHERE store_id=$1 AND '+(selected?'phone_number_id=$2':'is_default=true'),selected?[storeId,selected]:[storeId])).rows[0] || null;
+  if(selected && !row)throw new Error('Connexion WhatsApp introuvable pour ce compte.');
+  return row;
+ } catch(error:any) { if(error?.code==='42P01' && !selected)return null;throw error; }
 }
 export async function metaWindowOpen(storeId:number,phone:string) {
- const result=await pool.query(`SELECT 1 FROM meta_whatsapp_windows WHERE store_id=$1 AND phone=$2
- AND last_customer_message_at > now()-interval '24 hours'`,[storeId,metaPhone(phone)]);
+ const c=await getMetaConnection(storeId);if(!c)return false;
+ const result=await pool.query(`SELECT 1 FROM meta_whatsapp_windows WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3
+ AND last_customer_message_at > now()-interval '24 hours'`,[storeId,metaPhone(phone),c.phone_number_id]);
  return result.rowCount===1;
 }
 export async function metaInboxPaused(storeId:number,phone:string):Promise<boolean> {
- return !!(await pool.query(`SELECT 1 FROM meta_whatsapp_threads WHERE store_id=$1 AND phone=$2 AND manual_until>now()`,[storeId,metaPhone(phone)])).rowCount;
+ const c=await getMetaConnection(storeId);if(!c)return false;
+ return !!(await pool.query(`SELECT 1 FROM meta_whatsapp_threads WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3 AND manual_until>now()`,[storeId,metaPhone(phone),c.phone_number_id])).rowCount;
 }
 export async function saveMetaConnection(storeId:number,waba:string,phoneId:string,token:string) {
  if (!process.env.ENCRYPTION_KEY && !process.env.SESSION_SECRET) throw new Error('Configurez ENCRYPTION_KEY avant de connecter Meta.');
@@ -44,26 +52,21 @@ export async function saveMetaConnection(storeId:number,waba:string,phoneId:stri
  try {
   await client.query('BEGIN');
   await client.query('SELECT pg_advisory_xact_lock($1,$2)',[72391,storeId]);
-  const previous=(await client.query('SELECT phone_number_id FROM meta_whatsapp_connections WHERE store_id=$1 FOR UPDATE',[storeId])).rows[0];
-  if(!previous || previous.phone_number_id!==phoneId){
-   // A service window belongs to the business number the customer contacted.
-   await client.query('DELETE FROM meta_whatsapp_windows WHERE store_id=$1',[storeId]);
-   await client.query("UPDATE meta_whatsapp_content_queue SET state='cancelled' WHERE store_id=$1 AND state='pending'",[storeId]);
-   await client.query("UPDATE meta_whatsapp_inbox SET state='paused' WHERE store_id=$1 AND state='pending'",[storeId]);
-  }
-  await client.query(`INSERT INTO meta_whatsapp_connections(store_id,waba_id,phone_number_id,display_phone,token_cipher,token_valid,token_checked_at,token_expires_at,data_access_expires_at)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(store_id) DO UPDATE SET waba_id=excluded.waba_id,
-   phone_number_id=excluded.phone_number_id,display_phone=excluded.display_phone,token_cipher=excluded.token_cipher,
+  const hasDefault=!!(await client.query('SELECT 1 FROM meta_whatsapp_connections WHERE store_id=$1 AND is_default=true',[storeId])).rowCount;
+  await client.query(`INSERT INTO meta_whatsapp_connections(store_id,waba_id,phone_number_id,display_phone,token_cipher,token_valid,token_checked_at,token_expires_at,data_access_expires_at,is_default)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(phone_number_id) DO UPDATE SET waba_id=excluded.waba_id,
+   display_phone=excluded.display_phone,token_cipher=excluded.token_cipher,template_checked_at=NULL,
    token_valid=excluded.token_valid,token_checked_at=excluded.token_checked_at,token_expires_at=excluded.token_expires_at,
-   data_access_expires_at=excluded.data_access_expires_at,template_status='NOT_CREATED',template_checked_at=NULL,template_error=NULL,active=true,updated_at=now()`,
-   [storeId,waba,phoneId,phone.display_phone_number || '',encrypt(token),metadata?.valid ?? null,metadata?new Date():null,metadata?.expiresAt ?? null,metadata?.dataAccessExpiresAt ?? null]);
+   data_access_expires_at=excluded.data_access_expires_at,is_default=CASE WHEN $10 THEN true ELSE meta_whatsapp_connections.is_default END,active=true,updated_at=now()
+   WHERE meta_whatsapp_connections.store_id=excluded.store_id RETURNING phone_number_id`,
+   [storeId,waba,phoneId,phone.display_phone_number || '',encrypt(token),metadata?.valid ?? null,metadata?new Date():null,metadata?.expiresAt ?? null,metadata?.dataAccessExpiresAt ?? null,!hasDefault]).then(result=>{if(result.rowCount!==1)throw new Error('Ce numéro est déjà lié à un autre compte TajerGrow.');});
   await client.query('COMMIT');
  } catch(error) {await client.query('ROLLBACK');throw error;}
  finally {client.release();}
  // The connection remains saved even if Meta temporarily refuses template setup.
  // Preparing a template never sends a message or enables the merchant's automation.
- const template=await prepareMetaOrderTemplate(storeId).catch(()=>({status:'ERROR',ready:false}));
- return {displayPhone:phone.display_phone_number || '',template};
+ const template=await withMetaSender(storeId,phoneId,()=>prepareMetaOrderTemplate(storeId)).catch(()=>({status:'ERROR',ready:false}));
+ return {displayPhone:phone.display_phone_number || '',phoneNumberId:phoneId,template};
 }
 export function metaTemplateSetup(c:MetaConnection|null) {
  return {status:c?.template_status || 'NOT_CREATED',ready:!!c?.active && c.token_valid!==false && c?.template_status==='APPROVED',
@@ -77,7 +80,7 @@ export async function prepareMetaOrderTemplate(storeId:number,refresh=false) {
   await client.query('BEGIN');
   // Serialize creation for the WABA, including accounts sharing that WABA.
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['meta-template:'+initial.waba_id]);
-  const c=(await client.query('SELECT * FROM meta_whatsapp_connections WHERE store_id=$1 FOR UPDATE',[storeId])).rows[0] as MetaConnection;
+  const c=(await client.query('SELECT * FROM meta_whatsapp_connections WHERE store_id=$1 AND phone_number_id=$2 FOR UPDATE',[storeId,initial.phone_number_id])).rows[0] as MetaConnection;
   if(!c?.active || c.waba_id!==initial.waba_id || c.token_cipher!==initial.token_cipher)throw new Error('Connexion modifiée. Actualisez la page.');
   const age=c.template_checked_at ? Date.now()-new Date(c.template_checked_at).getTime() : Infinity;
   if(age<(refresh?15000:60000)){await client.query('COMMIT');return metaTemplateSetup(c);}
@@ -99,7 +102,7 @@ export async function prepareMetaOrderTemplate(storeId:number,refresh=false) {
    }
   }catch(failure){status='ERROR';error=failure instanceof MetaApiError?failure.message:'La préparation du message est momentanément indisponible. Réessayez.';}
   const updated=(await client.query(`UPDATE meta_whatsapp_connections SET template_status=$1,template_error=$2,template_checked_at=now()
-   WHERE store_id=$3 RETURNING *`,[status,error,storeId])).rows[0];
+   WHERE store_id=$3 AND phone_number_id=$4 RETURNING *`,[status,error,storeId,c.phone_number_id])).rows[0];
   await client.query('COMMIT');return metaTemplateSetup(updated);
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 }
@@ -108,10 +111,10 @@ export async function refreshPendingMetaTemplates() {
  if(templateRefreshBusy)return;templateRefreshBusy=true;
  try {
   // Only accounts which have started setup; never submit templates for untouched accounts.
-  const due=(await pool.query(`SELECT store_id FROM meta_whatsapp_connections WHERE active=true AND token_valid IS DISTINCT FROM false
+  const due=(await pool.query(`SELECT store_id,phone_number_id FROM meta_whatsapp_connections WHERE active=true AND token_valid IS DISTINCT FROM false
    AND template_checked_at IS NOT NULL AND template_checked_at<now()-interval '5 minutes'
    AND template_status IN ('PENDING','UNKNOWN','ERROR') ORDER BY template_checked_at LIMIT 3`)).rows;
-  for(const c of due)await prepareMetaOrderTemplate(c.store_id).catch(()=>{});
+  for(const c of due)await withMetaSender(c.store_id,c.phone_number_id,()=>prepareMetaOrderTemplate(c.store_id)).catch(()=>{});
  }catch{ /* A temporary database outage must not affect order or carrier workers. */ }
  finally{templateRefreshBusy=false;}
 }
@@ -130,8 +133,8 @@ export async function checkMetaConnection(storeId:number) {
   throw new Error('Connexion impossible à vérifier maintenant. Réessayez sans remplacer votre jeton.');
  }
  const updated=await pool.query(`UPDATE meta_whatsapp_connections SET token_valid=$1,token_checked_at=now(),
-  token_expires_at=$2,data_access_expires_at=$3 WHERE store_id=$4 AND token_cipher=$5 RETURNING *`,
-  [metadata.valid,metadata.expiresAt,metadata.dataAccessExpiresAt,storeId,c.token_cipher]);
+  token_expires_at=$2,data_access_expires_at=$3 WHERE store_id=$4 AND token_cipher=$5 AND phone_number_id=$6 RETURNING *`,
+  [metadata.valid,metadata.expiresAt,metadata.dataAccessExpiresAt,storeId,c.token_cipher,c.phone_number_id]);
  if(!updated.rows[0])throw new Error('Connexion modifiée pendant la vérification. Recommencez.');
  return metaConnectionHealth(updated.rows[0]);
 }
@@ -139,16 +142,17 @@ async function rememberMetaAuthFailure(connection:MetaConnection|null,error:unkn
  if(!connection || !(error instanceof MetaApiError) || error.code!==190)return;
  // A delayed failure from an old credential must not invalidate a newly saved one.
  await pool.query(`UPDATE meta_whatsapp_connections SET token_valid=false,token_checked_at=now()
-  WHERE store_id=$1 AND token_cipher=$2`,[connection.store_id,connection.token_cipher]).catch(()=>{});
+  WHERE store_id=$1 AND token_cipher=$2 AND phone_number_id=$3`,[connection.store_id,connection.token_cipher,connection.phone_number_id]).catch(()=>{});
 }
 export async function sendMetaMessage(storeId:number,phone:string,payload:Record<string,unknown>,outcome:MetaOutcome={}):Promise<boolean> {
  let rowId:number|undefined,connection:MetaConnection|null=null;
  try {
   connection=await getMetaConnection(storeId);
+  if(connection && !currentMetaSender(storeId))return withMetaSender(storeId,connection.phone_number_id,()=>sendMetaMessage(storeId,phone,payload,outcome));
   if (!connection?.active) throw new Error('Connexion WhatsApp officielle désactivée. Reconnectez ce magasin.');
   const recipient=metaPhone(phone);
   if(!outcome.requestKey && await metaInboxPaused(storeId,recipient)){outcome.error='Réponse automatique en pause pendant la prise en charge manuelle.';return false;}
-  if (payload.type==='template' && !(await pool.query('SELECT 1 FROM meta_whatsapp_consents WHERE store_id=$1 AND phone=$2',[storeId,recipient])).rowCount) {
+  if (payload.type==='template' && !(await pool.query('SELECT 1 FROM meta_whatsapp_consents WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3',[storeId,recipient,connection.phone_number_id])).rowCount) {
    outcome.error='Enregistrez l’accord du destinataire avant le premier message WhatsApp.';return false;
   }
   if (payload.type!=='template' && !await metaWindowOpen(storeId,recipient)) {
@@ -159,15 +163,15 @@ export async function sendMetaMessage(storeId:number,phone:string,payload:Record
     (p.type==='template' ? `Modèle : ${p.template?.name || ''}\n${(p.template?.components || []).flatMap((c:any)=>(c.parameters || []).map((v:any)=>v.text || '')).filter(Boolean).join(' · ')}` : `[${String(p.type || 'message')}]`)).slice(0,20000);
   const mediaId=p[p.type]?.id;
   if(outcome.requestKey){
-   const reserved=await pool.query(`INSERT INTO meta_whatsapp_messages(store_id,phone,kind,body,media_id,request_key) VALUES($1,$2,$3,$4,$5,$6)
-    ON CONFLICT(store_id,request_key) WHERE request_key IS NOT NULL DO NOTHING RETURNING id`,[storeId,recipient,payload.type,preview,mediaId || null,outcome.requestKey]);
+   const reserved=await pool.query(`INSERT INTO meta_whatsapp_messages(store_id,phone,kind,body,media_id,request_key,phone_number_id) VALUES($1,$2,$3,$4,$5,$6,$7)
+    ON CONFLICT(store_id,phone_number_id,request_key) WHERE request_key IS NOT NULL DO NOTHING RETURNING id`,[storeId,recipient,payload.type,preview,mediaId || null,outcome.requestKey,connection.phone_number_id]);
    if(!reserved.rows[0]){
-    const existing=(await pool.query('SELECT phone,body,status,message_id FROM meta_whatsapp_messages WHERE store_id=$1 AND request_key=$2',[storeId,outcome.requestKey])).rows[0];
+    const existing=(await pool.query('SELECT phone,body,status,message_id FROM meta_whatsapp_messages WHERE store_id=$1 AND request_key=$2 AND phone_number_id=$3',[storeId,outcome.requestKey,connection.phone_number_id])).rows[0];
     if(existing?.phone===recipient && existing.body===preview && ['accepted','sent','delivered','read'].includes(existing.status)){outcome.messageId=existing.message_id;return true;}
     outcome.uncertain=true;outcome.error='Cet envoi a déjà été tenté. Vérifiez son état avant de renvoyer.';return false;
    }
    rowId=reserved.rows[0].id;
-  } else rowId=(await pool.query(`INSERT INTO meta_whatsapp_messages(store_id,phone,kind,body,media_id) VALUES($1,$2,$3,$4,$5) RETURNING id`,[storeId,recipient,payload.type,preview,mediaId || null])).rows[0].id;
+  } else rowId=(await pool.query(`INSERT INTO meta_whatsapp_messages(store_id,phone,kind,body,media_id,phone_number_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,[storeId,recipient,payload.type,preview,mediaId || null,connection.phone_number_id])).rows[0].id;
   const result=await metaGraph(decrypt(connection.token_cipher),`${connection.phone_number_id}/messages`,{
    method:'POST',body:{...payload,messaging_product:'whatsapp',recipient_type:'individual',to:recipient},
   });
@@ -186,8 +190,9 @@ export async function sendMetaMessage(storeId:number,phone:string,payload:Record
   return false;
  }
 }
-export async function sendMetaOrderTemplate(storeId:number,phone:string,parameters:string[],outcome:MetaOutcome={}) {
+export async function sendMetaOrderTemplate(storeId:number,phone:string,parameters:string[],outcome:MetaOutcome={}):Promise<boolean> {
  const c=await getMetaConnection(storeId);
+ if(c && !currentMetaSender(storeId))return withMetaSender(storeId,c.phone_number_id,()=>sendMetaOrderTemplate(storeId,phone,parameters,outcome));
  if(!c?.active){outcome.error='Connexion Meta absente ou désactivée.';return false;}
  // Check approval, language and expected shape before a business-initiated send.
  try {
@@ -198,10 +203,12 @@ export async function sendMetaOrderTemplate(storeId:number,phone:string,paramete
  }catch(error){await rememberMetaAuthFailure(c,error);outcome.error=error instanceof MetaApiError?error.message:'Impossible de vérifier le modèle Meta.';return false;}
 }
 const MEDIA_TYPES:Record<string,[string,string]>={webp:['image','image/webp'],gif:['image','image/gif'],wav:['audio','audio/wav'],webm:['video','video/webm'],mov:['video','video/quicktime'],'3gp':['video','video/3gpp'],jpg:['image','image/jpeg'],jpeg:['image','image/jpeg'],png:['image','image/png'],mp3:['audio','audio/mpeg'],m4a:['audio','audio/mp4'],aac:['audio','audio/aac'],ogg:['audio','audio/ogg'],opus:['audio','audio/ogg'],amr:['audio','audio/amr'],mp4:['video','video/mp4'],pdf:['document','application/pdf']};
-export async function sendMetaFile(storeId:number,phone:string,url:string,fileName:string,caption:string,outcome:MetaOutcome={}) {
+export async function sendMetaFile(storeId:number,phone:string,url:string,fileName:string,caption:string,outcome:MetaOutcome={}):Promise<boolean> {
  let c:MetaConnection|null=null;
  try{
-  c=await getMetaConnection(storeId);if(!c?.active || !await metaWindowOpen(storeId,phone)){outcome.error='Fenêtre WhatsApp fermée ou connexion désactivée.';return false;}
+  c=await getMetaConnection(storeId);
+  if(c && !currentMetaSender(storeId))return withMetaSender(storeId,c.phone_number_id,()=>sendMetaFile(storeId,phone,url,fileName,caption,outcome));
+  if(!c?.active || !await metaWindowOpen(storeId,phone)){outcome.error='Fenêtre WhatsApp fermée ou connexion désactivée.';return false;}
   const parsed=new URL(url,process.env.PUBLIC_APP_URL || 'https://www.tajergrow.com');
   const ext=parsed.pathname.split('.').pop()?.toLowerCase() || '';
   const media=MEDIA_TYPES[ext];if(!media){outcome.error='Format de média non pris en charge.';return false;}
@@ -235,23 +242,26 @@ export async function sendMetaFile(storeId:number,phone:string,url:string,fileNa
  }catch(error){await rememberMetaAuthFailure(c,error);outcome.error=error instanceof MetaMediaError?error.message:error instanceof MetaApiError?`Meta refuse le média (code ${error.code}).`:'Fichier inaccessible ou envoi du média impossible.';return false;}
 }
 export async function queueMetaContent(storeId:number,orderId:number,phone:string,kind:string,content:string) {
- const key=createHash('sha256').update(JSON.stringify([storeId,orderId,kind,content])).digest('hex');
- await pool.query(`INSERT INTO meta_whatsapp_content_queue(store_id,order_id,phone,kind,content,dedupe_key)
- VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(dedupe_key) DO NOTHING`,[storeId,orderId,metaPhone(phone),kind,content,key]);
+ const c=await getMetaConnection(storeId);if(!c)throw new Error('Connexion WhatsApp absente.');
+ const key=createHash('sha256').update(JSON.stringify([storeId,c.phone_number_id,orderId,kind,content])).digest('hex');
+ await pool.query(`INSERT INTO meta_whatsapp_content_queue(store_id,order_id,phone,kind,content,dedupe_key,phone_number_id)
+ VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(dedupe_key) DO NOTHING`,[storeId,orderId,metaPhone(phone),kind,content,key,c.phone_number_id]);
 }
-export async function flushMetaContent(storeId:number,phone:string) {
+export async function flushMetaContent(storeId:number,phone:string):Promise<void> {
+ const c=await getMetaConnection(storeId);if(!c)return;
+ if(!currentMetaSender(storeId))return withMetaSender(storeId,c.phone_number_id,()=>flushMetaContent(storeId,phone));
  const recipient=metaPhone(phone);if(!await metaWindowOpen(storeId,recipient))return;
  const jobs=(await pool.query(`UPDATE meta_whatsapp_content_queue SET state='sending' WHERE id IN
- (SELECT id FROM meta_whatsapp_content_queue WHERE store_id=$1 AND phone=$2 AND state='pending' ORDER BY id LIMIT 20 FOR UPDATE SKIP LOCKED) RETURNING *`,[storeId,recipient])).rows;
+ (SELECT id FROM meta_whatsapp_content_queue WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3 AND state='pending' ORDER BY id LIMIT 20 FOR UPDATE SKIP LOCKED) RETURNING *`,[storeId,recipient,c.phone_number_id])).rows;
  for(const job of jobs.sort((a:any,b:any)=>Number(a.id)-Number(b.id))){
   const outcome:MetaOutcome={};
   const ok=job.kind==='text'?await sendMetaMessage(storeId,recipient,{type:'text',text:{body:job.content}},outcome):await sendMetaFile(storeId,recipient,job.content,job.kind==='audio'?'audio.mp3':job.kind==='video'?'video.mp4':'produit.jpg','',outcome);
   // Failures/uncertain sends are visible for manual diagnosis, never blindly resent.
   await pool.query('UPDATE meta_whatsapp_content_queue SET state=$1 WHERE id=$2 AND store_id=$3',[ok?'accepted':'failed',job.id,storeId]);
-  if(!ok)await pool.query("INSERT INTO ai_logs(store_id,order_id,customer_phone,role,message) VALUES($1,$2,$3,'system',$4)",[storeId,job.order_id,recipient,`Média automatique ${job.kind} non envoyé : ${outcome.error || 'envoi non accepté'}`]);
+  if(!ok)await pool.query("INSERT INTO ai_logs(store_id,order_id,customer_phone,role,message,meta_phone_number_id) VALUES($1,$2,$3,'system',$4,$5)",[storeId,job.order_id,recipient,`Média automatique ${job.kind} non envoyé : ${outcome.error || 'envoi non accepté'}`,c.phone_number_id]);
   if(ok) {
    const message=job.kind==='text'?job.content:`[${String(job.kind).toUpperCase()}] ${job.content}`;
-   await pool.query("INSERT INTO ai_logs(store_id,order_id,customer_phone,role,message) VALUES($1,$2,$3,'assistant',$4)",[storeId,job.order_id,recipient,message]);
+   await pool.query("INSERT INTO ai_logs(store_id,order_id,customer_phone,role,message,meta_phone_number_id) VALUES($1,$2,$3,'assistant',$4,$5)",[storeId,job.order_id,recipient,message,c.phone_number_id]);
    broadcastToStore(storeId,'ai_content_sent',{orderId:job.order_id,kind:job.kind});
   }
 

@@ -1025,6 +1025,7 @@ export type OrderWithDetails = Order & {
 export const aiConversations = pgTable("ai_conversations", {
   id: serial("id").primaryKey(),
   storeId: integer("store_id").references(() => stores.id).notNull(),
+  metaPhoneNumberId: text("meta_phone_number_id"),
   orderId: integer("order_id").references(() => orders.id),
   customerPhone: text("customer_phone").notNull(),
   customerName: text("customer_name"),
@@ -1123,6 +1124,7 @@ export const campaignLogs = pgTable("campaign_logs", {
 export const aiLogs = pgTable("ai_logs", {
   id: serial("id").primaryKey(),
   storeId: integer("store_id").references(() => stores.id).notNull(),
+  metaPhoneNumberId: text("meta_phone_number_id"),
   orderId: integer("order_id").references(() => orders.id),
   convId: integer("conv_id"),  // FK to aiConversations.id — used for lead convs with no orderId
   customerPhone: text("customer_phone"),

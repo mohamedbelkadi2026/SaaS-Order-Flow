@@ -1,3 +1,4 @@
+import {currentMetaSender,withMetaSender,withoutMetaSender} from '../server/meta-sender-context.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -59,7 +60,7 @@ test('the real send queue speaks only flagged replies and leaves subsequent text
  const queueSource=agent.slice(agent.indexOf('const VOICE_DARIJA_STYLE ='),agent.indexOf('/* ── Data helpers'));
  const sent=[],voices=[];
  const api=vm.runInNewContext(stripTypeScriptTypes(queueSource,{mode:'transform'}).replace(/^export /gm,'')+';({queueWhatsApp})',{
-  storeCanAutoConfirm:async()=>true,sendWhatsAppMessage:async(phone,text,store)=>{sent.push({phone,text,store});return true;},sendMetaVoiceReply:async(...args)=>{voices.push(args);return true;},setTimeout,console,
+  currentMetaSender,withMetaSender,withoutMetaSender,getMetaConnection:async()=>null,storeCanAutoConfirm:async()=>true,sendWhatsAppMessage:async(phone,text,store)=>{sent.push({phone,text,store});return true;},sendMetaVoiceReply:async(...args)=>{voices.push(args);return true;},setTimeout,console,
  });
  await api.queueWhatsApp(37,'212632595440','جواب على الصوت',true);await new Promise(setImmediate);
  await api.queueWhatsApp(37,'212632595440','جواب على الكتابة');await new Promise(setImmediate);

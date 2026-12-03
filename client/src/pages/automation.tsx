@@ -1,3 +1,4 @@
+import {useMetaNumbers} from '@/components/meta-whatsapp-numbers';
 import AiConfirmationDashboard from '@/components/ai-confirmation-dashboard';
 import MetaWhatsappInbox from '@/components/meta-whatsapp-inbox';
 import MetaWhatsappConnection from "@/components/meta-whatsapp-connection";
@@ -2458,6 +2459,8 @@ function LiveMonitoringTab() {
 }
 
 function AiLiveMonitoringTab() {
+  const {data:metaNumbers}=useMetaNumbers();
+  const senderLabel=(id:string|null)=>id ? (metaNumbers?.numbers.find(n=>n.phoneNumberId===id)?.displayPhone || id) : 'Green API';
   const { toast } = useToast();
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const selectedIdRef = useRef<number | null>(null);
@@ -2981,7 +2984,7 @@ function AiLiveMonitoringTab() {
                      (conv.lastMessage || "...")}
                   </p>
                 )}
-                <p className="text-[10px] text-zinc-300 mt-0.5">{conv.customerPhone}</p>
+                <p className="text-[10px] text-zinc-300 mt-0.5">{conv.customerPhone} · {senderLabel(conv.metaPhoneNumberId)}</p>
               </button>
               );
             })}
@@ -3021,7 +3024,7 @@ function AiLiveMonitoringTab() {
                   </span>
                 )}
               </div>
-              <p className="text-xs text-zinc-400 mt-0.5">{selectedConv.customerPhone} · Cmd #{selectedConv.orderId}{convCtx?.totalPrice ? ` · ${(convCtx.totalPrice / 100).toFixed(0)} DH` : ""}</p>
+              <p className="text-xs text-zinc-400 mt-0.5">{selectedConv.customerPhone} · {senderLabel(selectedConv.metaPhoneNumberId)} · Cmd #{selectedConv.orderId}{convCtx?.totalPrice ? ` · ${(convCtx.totalPrice / 100).toFixed(0)} DH` : ""}</p>
             </div>
             <div className="flex items-center gap-2">
               {selectedConv.orderId && (

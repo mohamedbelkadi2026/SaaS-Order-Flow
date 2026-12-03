@@ -9,7 +9,7 @@ export async function runAiConfirmationBatch() {
   const settings = await db.select({ storeId: aiSettings.storeId, scopeMode: aiSettings.scopeMode,
     enabledProductIds: aiSettings.enabledProductIds }).from(aiSettings).where(and(eq(aiSettings.enabled, 1),
       sql`(EXISTS (SELECT 1 FROM meta_whatsapp_connections m WHERE m.store_id=${aiSettings.storeId} AND m.active=true) OR
-        (NOT EXISTS (SELECT 1 FROM meta_whatsapp_connections m WHERE m.store_id=${aiSettings.storeId}) AND
+        (NOT EXISTS (SELECT 1 FROM meta_whatsapp_connections m WHERE m.store_id=${aiSettings.storeId} AND m.is_default=true) AND
          trim(coalesce(${aiSettings.greenApiInstanceId}, '')) <> '' AND trim(coalesce(${aiSettings.greenApiApiToken}, '')) <> ''))`,
       sql`(trim(coalesce(${aiSettings.openrouterApiKey}, '')) <> '' OR trim(coalesce(${aiSettings.openaiApiKey}, '')) <> '')`,
     ));
@@ -28,6 +28,9 @@ export async function runAiConfirmationBatch() {
         AND ${aiConversations.orderId} = ${orders.id})`,
       sql`NOT EXISTS (SELECT 1 FROM ${aiConversations} WHERE ${aiConversations.storeId} = ${orders.storeId}
         AND ${aiConversations.status} = 'active'
+        AND ${aiConversations.metaPhoneNumberId} IS NOT DISTINCT FROM coalesce(
+          (SELECT phone_number_id FROM meta_whatsapp_magasin_senders WHERE store_id=${orders.storeId} AND magasin_id=${orders.magasinId}),
+          (SELECT phone_number_id FROM meta_whatsapp_connections WHERE store_id=${orders.storeId} AND is_default=true))
         AND (coalesce(${aiConversations.isNewLead}, 0) = 1 OR EXISTS (
           SELECT 1 FROM orders busy_order WHERE busy_order.id = ${aiConversations.orderId}
             AND busy_order.store_id = ${aiConversations.storeId} AND busy_order.status = 'nouveau'

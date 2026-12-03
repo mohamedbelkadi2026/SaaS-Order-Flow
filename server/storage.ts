@@ -1,3 +1,4 @@
+import { currentMetaSender } from './meta-sender-context';
 import type { TeamDateType } from "@shared/team-period";
 import { CARRIER_REFUSAL_CODES } from "@shared/carrier-refusal";
 import { assertSenditShipmentTransition } from "@shared/sendit-status";
@@ -6134,6 +6135,7 @@ export class DatabaseStorage implements IStorage {
     const [row] = await db.select().from(aiConversations).where(
       and(
         eq(aiConversations.storeId, storeId),
+        currentMetaSender(storeId) ? eq(aiConversations.metaPhoneNumberId, currentMetaSender(storeId)!) : isNull(aiConversations.metaPhoneNumberId),
         // Include "confirmed" so delivery companion keeps responding post-confirm
         or(
           eq(aiConversations.status, "active"),
@@ -6155,6 +6157,7 @@ export class DatabaseStorage implements IStorage {
     const [row] = await db.select().from(aiConversations).where(
       and(
         eq(aiConversations.whatsappJid, jid),
+        isNull(aiConversations.metaPhoneNumberId),
         or(
           eq(aiConversations.status, "active"),
           eq(aiConversations.status, "confirmed"),
@@ -6171,7 +6174,7 @@ export class DatabaseStorage implements IStorage {
 
   async createAiConversation(data: import("@shared/schema").InsertAiConversation) {
     const { aiConversations } = await import("@shared/schema");
-    const [row] = await db.insert(aiConversations).values(data).returning();
+    const [row] = await db.insert(aiConversations).values({ ...data, metaPhoneNumberId: currentMetaSender(data.storeId) ?? data.metaPhoneNumberId ?? null }).returning();
     return row;
   }
 
@@ -6242,12 +6245,13 @@ export class DatabaseStorage implements IStorage {
     } else {
       conds = eq(aiLogs.storeId, storeId);
     }
+    if (currentMetaSender(storeId)) conds = and(conds, eq(aiLogs.metaPhoneNumberId, currentMetaSender(storeId)!));
     return db.select().from(aiLogs).where(conds).orderBy(aiLogs.createdAt);
   }
 
   async createAiLog(data: import("@shared/schema").InsertAiLog) {
     const { aiLogs } = await import("@shared/schema");
-    const [row] = await db.insert(aiLogs).values(data).returning();
+    const [row] = await db.insert(aiLogs).values({ ...data, metaPhoneNumberId: currentMetaSender(data.storeId) ?? data.metaPhoneNumberId ?? null }).returning();
     return row;
   }
 
