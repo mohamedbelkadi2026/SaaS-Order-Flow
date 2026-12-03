@@ -32,19 +32,23 @@ export async function prepareOzonTrackingReference(
   // An earlier send may have succeeded before a timeout or a failed DB write.
   // Check the old reference before changing it; never create a replacement
   // merely because a lookup failed, was denied or returned unfamiliar data.
-  const response = await lookup(legacy);
-  if (response.status === 200 && verifiedOzonParcel(response.data, legacy, input)) {
-    return { tracking: legacy, existing: true };
-  }
-  const data = response.data;
-  const parcel = data?.["PARCEL-INFO"];
-  const explicitlyMissing = response.status === 200 &&
-    data?.CHECK_API?.RESULT === "SUCCESS" &&
-    parcel?.CUSTOMER?.RESULT === "SUCCESS" &&
-    parcel?.RESULT === "ERROR" &&
-    parcel?.MESSAGE === "Invalid Tracking Number" && !parcel?.INFOS;
-  if (!explicitlyMissing) {
-    throw new OzonReferenceVerificationError(`Ozon Express: impossible de vérifier l'ancien suivi (${legacy}). Aucun nouveau colis envoyé. Vérifiez le colis dans le portail Ozon avant de réessayer.`);
+  // Also recognize the first compact format during a rolling deployment.
+  // An in-flight request from the previous release must never become a second parcel.
+  for (const previous of [legacy, `TG-YC-${input.orderId}`]) {
+    const response = await lookup(previous);
+    if (response.status === 200 && verifiedOzonParcel(response.data, previous, input)) {
+      return { tracking: previous, existing: true };
+    }
+    const data = response.data;
+    const parcel = data?.["PARCEL-INFO"];
+    const explicitlyMissing = response.status === 200 &&
+      data?.CHECK_API?.RESULT === "SUCCESS" &&
+      parcel?.CUSTOMER?.RESULT === "SUCCESS" &&
+      parcel?.RESULT === "ERROR" &&
+      parcel?.MESSAGE === "Invalid Tracking Number" && !parcel?.INFOS;
+    if (!explicitlyMissing) {
+      throw new OzonReferenceVerificationError(`Ozon Express: impossible de vérifier l'ancien suivi (${previous}). Aucun nouveau colis envoyé. Vérifiez le colis dans le portail Ozon avant de réessayer.`);
+    }
   }
   return { tracking: requested, existing: false };
 }

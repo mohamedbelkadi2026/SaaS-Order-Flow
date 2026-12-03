@@ -39,7 +39,7 @@ test("ordinary references and invalid internal IDs retain their original Ozon be
 test("only an authenticated explicit missing-parcel reply permits the short reference", async () => {
   const calls: string[] = [];
   const result = await prepareOzonTrackingReference(input, async ref => { calls.push(ref); return missing; });
-  assert.deepEqual(calls, [`TG-${input.orderNumber}`]);
+  assert.deepEqual(calls, [`TG-${input.orderNumber}`, "TG-YC-77147"]);
   assert.deepEqual(result, { tracking: "TG-YCU-77147", existing: false });
 });
 
@@ -47,6 +47,14 @@ test("a previously created legacy parcel is linked under its original tracking w
   assert.deepEqual(await prepareOzonTrackingReference(input, async () => legacyParcel()), {
     tracking: `TG-${input.orderNumber}`, existing: true,
   });
+});
+
+test("a parcel sent by the previous compact release is recovered rather than recreated", async () => {
+  const existing = legacyParcel();
+  existing.data["PARCEL-INFO"].INFOS["TRACKING-NUMBER"] = "TG-YC-77147";
+  const result = await prepareOzonTrackingReference(input, async ref =>
+    ref === `TG-${input.orderNumber}` ? missing : existing);
+  assert.deepEqual(result, { tracking: "TG-YC-77147", existing: true });
 });
 
 test("blocked, unauthenticated, malformed or conflicting legacy lookups fail closed", async () => {
@@ -75,7 +83,7 @@ test("the Ozon dispatch payload and duplicate recovery both use the same short r
     requests.push({ url, body });
     const data = url.endsWith("add-parcel")
       ? { "ADD-PARCEL": { RESULT: "ERROR", MESSAGE: "Tracking Number Used Before" } }
-      : body.includes(`TG-${input.orderNumber}`) ? missing.data : shortParcel.data;
+      : body.includes("TG-YCU-77147") ? shortParcel.data : missing.data;
     return { config, data, status: 200, statusText: "OK", headers: {} };
   };
   try {
@@ -86,11 +94,11 @@ test("the Ozon dispatch payload and duplicate recovery both use the same short r
     assert.equal(result.success, true);
     assert.equal(result.trackingNumber, "TG-YCU-77147");
     assert.equal(requests.filter(r => r.url.endsWith("add-parcel")).length, 1);
-    assert.equal(requests.length, 3);
+    assert.equal(requests.length, 4);
     const create = requests.find(r => r.url.endsWith("add-parcel"))!.body;
     assert.match(create, /TG-YCU-77147/);
     assert.doesNotMatch(create, /81e6b3b7/);
     for (const value of ["Test Receiver", "0600000000", "Test address", "149", "Test product"]) assert.ok(create.includes(value));
-    assert.ok(requests[2].body.includes("TG-YCU-77147"));
+    assert.ok(requests[3].body.includes("TG-YCU-77147"));
   } finally { axios.defaults.adapter = original; }
 });
