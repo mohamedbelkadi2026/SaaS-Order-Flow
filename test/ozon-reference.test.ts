@@ -18,7 +18,9 @@ const legacyParcel = () => ({ status: 200, data: { CHECK_API: { RESULT: "SUCCESS
 } } });
 
 test("long YouCan barcodes become short, deterministic and unique across shops with the same order counter", () => {
-  assert.equal(ozonTrackingReferences(input).requested, "TG-YC-77147");
+  assert.equal(ozonTrackingReferences(input).requested, "TG-YCU-77147");
+  assert.notEqual(ozonTrackingReferences(input).requested,
+    ozonTrackingReferences({ orderId: 999, orderNumber: "YC-77147" }).requested);
   const other = { ...input, orderId: 77148, orderNumber: input.orderNumber.replace("81e6b3b7", "91e6b3b7") };
   assert.notEqual(ozonTrackingReferences(input).requested, ozonTrackingReferences(other).requested);
   assert.equal(input.orderNumber, "YC-749-81e6b3b7-187c-4e59-b7d9-85f772412514");
@@ -38,7 +40,7 @@ test("only an authenticated explicit missing-parcel reply permits the short refe
   const calls: string[] = [];
   const result = await prepareOzonTrackingReference(input, async ref => { calls.push(ref); return missing; });
   assert.deepEqual(calls, [`TG-${input.orderNumber}`]);
-  assert.deepEqual(result, { tracking: "TG-YC-77147", existing: false });
+  assert.deepEqual(result, { tracking: "TG-YCU-77147", existing: false });
 });
 
 test("a previously created legacy parcel is linked under its original tracking without another creation", async () => {
@@ -66,7 +68,7 @@ test("the Ozon dispatch payload and duplicate recovery both use the same short r
   const original = axios.defaults.adapter;
   const requests: { url: string; body: string }[] = [];
   const shortParcel = legacyParcel();
-  shortParcel.data["PARCEL-INFO"].INFOS["TRACKING-NUMBER"] = "TG-YC-77147";
+  shortParcel.data["PARCEL-INFO"].INFOS["TRACKING-NUMBER"] = "TG-YCU-77147";
   axios.defaults.adapter = async config => {
     const body = config.data.getBuffer().toString();
     const url = config.url || "";
@@ -82,13 +84,13 @@ test("the Ozon dispatch payload and duplicate recovery both use the same short r
       ozonSettings: { ozonExpressCustomerId: "1", ozonParcelStock: "0" },
     } as any);
     assert.equal(result.success, true);
-    assert.equal(result.trackingNumber, "TG-YC-77147");
+    assert.equal(result.trackingNumber, "TG-YCU-77147");
     assert.equal(requests.filter(r => r.url.endsWith("add-parcel")).length, 1);
     assert.equal(requests.length, 3);
     const create = requests.find(r => r.url.endsWith("add-parcel"))!.body;
-    assert.match(create, /TG-YC-77147/);
+    assert.match(create, /TG-YCU-77147/);
     assert.doesNotMatch(create, /81e6b3b7/);
     for (const value of ["Test Receiver", "0600000000", "Test address", "149", "Test product"]) assert.ok(create.includes(value));
-    assert.ok(requests[2].body.includes("TG-YC-77147"));
+    assert.ok(requests[2].body.includes("TG-YCU-77147"));
   } finally { axios.defaults.adapter = original; }
 });

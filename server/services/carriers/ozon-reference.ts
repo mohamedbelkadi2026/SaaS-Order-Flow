@@ -18,7 +18,7 @@ export function ozonTrackingReferences(input: Pick<OzonReferenceInput, "orderId"
   // UUID or the shop's non-unique order counter.
   const longYouCan = /^YC-\d+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.orderNumber);
   const requested = longYouCan && Number.isSafeInteger(input.orderId) && input.orderId > 0
-    ? `TG-YC-${input.orderId}` : legacy;
+    ? `TG-YCU-${input.orderId}` : legacy;
   return { legacy, requested };
 }
 
