@@ -19,6 +19,7 @@ import { ozonShippingRejection, resolveOzonRejectedCity, verifiedOzonParcel } fr
 import axios, { AxiosError } from "axios";
 import { ameexHttp } from "./carriers/ameex-http";
 import { readWaselexTrackingBatches } from "./carriers/waselex-tracking-batches";
+import { prepareOzonTrackingReference, OzonReferenceVerificationError } from "./carriers/ozon-reference";
 import { nearyaHttp } from "./carriers/nearya-http";
 import { isNearyaNetworkError } from "./carriers/nearya-traffic";
 import https from "https";
@@ -1833,7 +1834,7 @@ if (providerKey === 'nearya') {
     fd.append('parcel-stock', parcelStockMode);
     fd.append('parcel-note',     input.note || '');
     fd.append('parcel-nature',   input.productName || 'Produit');
-    if (input.orderNumber) fd.append('tracking-number', `TG-${input.orderNumber}`);
+
 
     // ── Products field: required only in stock mode (parcel-stock=1) ──
     // In pickup mode Ozon ignores the field — omitting it avoids the
@@ -1870,6 +1871,19 @@ if (providerKey === 'nearya') {
     const ozonUrl = `https://api.ozonexpress.ma/customers/${encodeURIComponent(customerId)}/${encodeURIComponent(apiKey.trim())}/add-parcel`;
     console.log(`[OZON-SEND] order=${input.orderNumber} url=https://api.ozonexpress.ma/customers/${customerId}/***/add-parcel city=${cityId} price=${priceDH}`);
     try {
+      const reference = await prepareOzonTrackingReference(input, async tracking => {
+        const lookup = new FormDataLib();
+        lookup.append('tracking-number', tracking);
+        return axios.post(ozonUrl.replace(/add-parcel$/, 'parcel-info'), lookup, {
+          headers: { ...lookup.getHeaders(), Accept: 'application/json' },
+          timeout: 15_000, httpsAgent: SSL_AGENT, validateStatus: () => true,
+        });
+      });
+      if (reference.existing && reference.tracking) {
+        return { success: true, trackingNumber: reference.tracking,
+          warning: 'Colis existant vérifié chez Ozon Express et rattaché à la commande. Aucun second colis créé.' };
+      }
+      if (reference.tracking) fd.append('tracking-number', reference.tracking);
       const ozonResp = await axios.post(ozonUrl, fd, {
         headers: { ...fd.getHeaders(), Accept: 'application/json' },
         timeout: 30_000,
@@ -1912,7 +1926,7 @@ if (providerKey === 'nearya') {
         if (/error/i.test(parcelResult)) {
           const rejection = ozonShippingRejection(parcelMessage);
           if (rejection === 'duplicate') {
-            const tracking = `TG-${input.orderNumber}`;
+            const tracking = reference.tracking || `TG-${input.orderNumber}`;
             try {
               // Read only: never generate another tracking number to bypass a
               // duplicate. A timeout on the original send may have created it.
@@ -1986,7 +2000,8 @@ if (providerKey === 'nearya') {
     } catch (ozonErr: any) {
       const msg = ozonErr?.message || "Erreur réseau Ozon Express";
       console.error(`[OZON][#${input.orderNumber}] ❌ Network error: ${msg}`);
-      return { success: false, error: `Ozon Express: ${msg}`, carrierMessage: msg };
+      return { success: false, error: `Ozon Express: ${msg}`, carrierMessage: msg,
+        ...(ozonErr instanceof OzonReferenceVerificationError ? { permanent: true } : {}) };
     }
   }
 
