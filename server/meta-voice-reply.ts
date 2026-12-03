@@ -53,7 +53,7 @@ export async function sendMetaVoiceReply(storeId:number,phone:string,text:string
   if(!c.voice_replies || !settings.openrouterApiKey?.trim())return false;
   const manual=async()=>!!(await pool.query(`SELECT is_manual FROM ai_conversations WHERE store_id=$1
     AND regexp_replace(regexp_replace(customer_phone,'[^0-9]','','g'),'^0','212')=$2
-    AND status IN ('active','manual','confirmed') ORDER BY id DESC LIMIT 1`,[storeId,recipient])).rows[0]?.is_manual;
+    AND meta_phone_number_id=$3 AND status IN ('active','manual','confirmed') ORDER BY id DESC LIMIT 1`,[storeId,recipient,c.phone_number_id])).rows[0]?.is_manual;
   if(await manual()){outcome.suppressTextFallback=true;return false;}
   stage='voice_synthesis';
   const bytes=await createVoiceAudio(text,settings.openrouterApiKey.trim());

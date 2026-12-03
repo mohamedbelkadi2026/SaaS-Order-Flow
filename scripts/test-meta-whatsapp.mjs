@@ -1,3 +1,5 @@
+import {migrateMetaFixture} from './meta-multi-number-fixture.mjs';
+import {currentMetaSender,withMetaSender,withoutMetaSender} from '../server/meta-sender-context.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile,mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
@@ -87,7 +89,7 @@ test('Cloud API isolation, 24-hour window, acknowledgement, failures, upload own
  const pg=new PGlite(),disk=await mkdtemp(path.join(tmpdir(),'meta-wa-'));
  try{
  await pg.exec('CREATE TABLE stores(id integer PRIMARY KEY);CREATE TABLE orders(id integer PRIMARY KEY);INSERT INTO stores VALUES(91),(92);INSERT INTO orders VALUES(1);');
- await pg.exec(META_WHATSAPP_SCHEMA_SQL);await pg.exec('CREATE TABLE ai_logs(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,role text,message text);');await pg.exec(META_WHATSAPP_SCHEMA_SQL);
+ await pg.exec(META_WHATSAPP_SCHEMA_SQL);await pg.exec('CREATE TABLE ai_logs(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,role text,message text);');await pg.exec(META_WHATSAPP_SCHEMA_SQL);await migrateMetaFixture(pg);
  const pool={query:async(sql,args)=>{if(sql.startsWith('SELECT pg_advisory_xact_lock'))return {rows:[],rowCount:0};const r=await pg.query(sql,args);return {...r,rowCount:r.affectedRows || r.rows.length};}};
  pool.connect=async()=>({...pool,release(){}});
  const requests=[];let rejected=false,grantedScopes=[],templateApproved=false,debugValid=true,debugExpiry=0;
@@ -106,7 +108,7 @@ test('Cloud API isolation, 24-hour window, acknowledgement, failures, upload own
   return {messages:[{id:'wamid.'+requests.length}]};
  };
  const env={META_APP_ID:'123456',META_APP_SECRET:'secret',META_WEBHOOK_VERIFY_TOKEN:'verify',ENCRYPTION_KEY:'test-key',DATA_DIR:disk};
- const context={...core,...media,broadcastToStore(){},metaGraph:graph,pool,encrypt:x=>'encrypted:'+x,decrypt:x=>x.replace('encrypted:',''),process:{env,cwd:()=>disk},path,Date,URLSearchParams,
+ const context={currentMetaSender,withMetaSender,...core,...media,broadcastToStore(){},metaGraph:graph,pool,encrypt:x=>'encrypted:'+x,decrypt:x=>x.replace('encrypted:',''),process:{env,cwd:()=>disk},path,Date,URLSearchParams,
   readFile,stat:(await import('node:fs/promises')).stat,createHash,URL,FormData,Blob,Buffer,console};
  const service=vm.runInNewContext(clean(await read('server/meta-whatsapp-service.ts'))+'\n({getMetaConnection,metaInboxPaused,metaWindowOpen,saveMetaConnection,checkMetaConnection,sendMetaMessage,sendMetaOrderTemplate,sendMetaFile,queueMetaContent,flushMetaContent,metaTemplateSetup,prepareMetaOrderTemplate,refreshPendingMetaTemplates})',context);
  await service.saveMetaConnection(91,'999991','111111','token-91');await service.saveMetaConnection(92,'999992','222222','token-92');
@@ -133,11 +135,11 @@ test('Cloud API isolation, 24-hour window, acknowledgement, failures, upload own
  const pending={};assert.equal(await service.sendMetaOrderTemplate(92,'0612345678',parameters,pending),false);assert.match(pending.error,/approuvé/);
  templateApproved=true;
  assert.equal(await service.sendMetaOrderTemplate(92,'0612345678',parameters),false); // approval alone is not consent
- await pool.query("INSERT INTO meta_whatsapp_consents(store_id,phone,source) VALUES(92,'212612345678','owner_test_consent')");
+ await pool.query("INSERT INTO meta_whatsapp_consents(store_id,phone,source,phone_number_id) VALUES(92,'212612345678','owner_test_consent','222222')");
  assert.equal(await service.sendMetaOrderTemplate(92,'0612345678',parameters),true);
  assert.equal(requests.at(-1).options.body.type,'template');assert.equal(requests.at(-1).token,'token-92');
  const outcome={};assert.equal(await service.sendMetaMessage(91,'0612345678',{type:'text',text:{body:'hello'}},outcome),false);assert.match(outcome.error,/24 h/);
- await pool.query("INSERT INTO meta_whatsapp_windows VALUES(91,'212612345678',now())");
+ await pool.query("INSERT INTO meta_whatsapp_windows(store_id,phone,last_customer_message_at,phone_number_id) VALUES(91,'212612345678',now(),'111111')");
  const accepted={};assert.equal(await service.sendMetaMessage(91,'0612345678',{type:'text',text:{body:'hello'}},accepted),true);
  assert.ok(accepted.messageId);assert.equal((await pool.query('SELECT status FROM meta_whatsapp_messages')).rows[0].status,'accepted');
  assert.equal(requests.at(-1).token,'token-91');assert.equal(requests.at(-1).endpoint,'111111/messages');
@@ -158,7 +160,7 @@ test('Cloud API isolation, 24-hour window, acknowledgement, failures, upload own
  const beforeFlush=requests.length;await service.flushMetaContent(91,'0612345678');
  assert.equal(requests.length,beforeFlush);
  assert.equal((await pool.query('SELECT state FROM meta_whatsapp_content_queue')).rows[0].state,'pending');
- await pool.query("INSERT INTO meta_whatsapp_windows VALUES(91,'212612345678',now())");
+ await pool.query("INSERT INTO meta_whatsapp_windows(store_id,phone,last_customer_message_at,phone_number_id) VALUES(91,'212612345678',now(),'111111')");
  await service.flushMetaContent(91,'0612345678');
  assert.equal((await pool.query('SELECT state FROM meta_whatsapp_content_queue')).rows[0].state,'accepted');
  assert.match((await pool.query('SELECT message FROM ai_logs')).rows[0].message,/^\[IMAGE\]/);
@@ -167,7 +169,7 @@ test('Cloud API isolation, 24-hour window, acknowledgement, failures, upload own
  // Mount real route code with a disabled worker, then exercise signed ingress.
  const mounted=new Map();const app={get:(url,...handlers)=>mounted.set('GET '+url,handlers.at(-1)),post:(url,...handlers)=>mounted.set('POST '+url,handlers.at(-1))};
  const inboxApi=vm.runInNewContext(clean(await read('server/meta-whatsapp-inbox.ts'))+'\n({recordMetaInboxMessage})',{...context,...service});
- const routeContext={...context,...service,...inboxApi,registerMetaInboxRoutes(){},registerAiDashboardRoutes(){},z,randomBytes,requireAuth(){},requireAdmin(){},broadcastToStore(){},setInterval:()=>({unref(){}})};
+ const routeContext={...context,...service,...inboxApi,registerMetaNumberRoutes(){},registerMetaInboxRoutes(){},registerAiDashboardRoutes(){},z,randomBytes,requireAuth(){},requireAdmin(){},broadcastToStore(){},setInterval:()=>({unref(){}})};
  const routes=vm.runInNewContext(clean(await read('server/meta-whatsapp-routes.ts'))+'\n({registerMetaWhatsappRoutes})',routeContext);routes.registerMetaWhatsappRoutes(app);
  // A test must target a different number, without adding consent or sending.
  const selfTest=mounted.get('POST /api/automation/meta/test');let selfStatus=200,selfBody;
@@ -263,7 +265,7 @@ test('merchant setup submits once per WABA, tracks review in background and pres
  const pg=new PGlite();
  try{
   await pg.exec('CREATE TABLE stores(id integer PRIMARY KEY);CREATE TABLE orders(id integer PRIMARY KEY);INSERT INTO stores VALUES(91),(92);');
-  await pg.exec(META_WHATSAPP_SCHEMA_SQL);
+  await pg.exec(META_WHATSAPP_SCHEMA_SQL);await migrateMetaFixture(pg);
   const pool={query:async(sql,args)=>{
    if(sql.startsWith('SELECT pg_advisory_xact_lock'))return {rows:[],rowCount:0};
    const r=await pg.query(sql,args);return {...r,rowCount:r.affectedRows||r.rows.length};
@@ -287,7 +289,7 @@ test('merchant setup submits once per WABA, tracks review in background and pres
    }
    throw Error('Unexpected Graph request '+endpoint);
   };
-  const context={...core,pool,metaGraph:graph,encrypt:x=>'encrypted:'+x,decrypt:x=>x.replace('encrypted:',''),process:{env:{ENCRYPTION_KEY:'test'}},Date};
+  const context={currentMetaSender,withMetaSender,...core,pool,metaGraph:graph,encrypt:x=>'encrypted:'+x,decrypt:x=>x.replace('encrypted:',''),process:{env:{ENCRYPTION_KEY:'test'}},Date};
   const service=vm.runInNewContext(clean(await read('server/meta-whatsapp-service.ts'))+'\n({saveMetaConnection,getMetaConnection,metaTemplateSetup,prepareMetaOrderTemplate,refreshPendingMetaTemplates})',context);
   const a=await service.saveMetaConnection(91,'999991','111111','token91');
   assert.equal(a.template.status,'PENDING');assert.equal(a.template.ready,false);

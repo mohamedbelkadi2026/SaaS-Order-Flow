@@ -117,9 +117,9 @@ export async function previewLatestMetaAudio(storeId:number,connection:MetaConne
   if(previewBusy.has(storeId))throw new AudioProcessingError('test_in_progress');
   previewBusy.add(storeId);
   try {
-    const row=(await pool.query(`SELECT media_id FROM meta_whatsapp_inbox WHERE store_id=$1
+    const row=(await pool.query(`SELECT media_id FROM meta_whatsapp_inbox WHERE store_id=$1 AND phone_number_id=$2
       AND media_id IS NOT NULL AND created_at>now()-interval '24 hours'
-      ORDER BY created_at DESC LIMIT 1`,[storeId])).rows[0];
+      ORDER BY created_at DESC LIMIT 1`,[storeId,connection.phone_number_id])).rows[0];
     if(!row)throw new AudioProcessingError('no_recent_audio');
     const key=(await storage.getAiSettings(storeId))?.openrouterApiKey?.trim();
     if(!key)throw new AudioProcessingError('configuration');
@@ -130,7 +130,7 @@ export async function previewLatestMetaAudio(storeId:number,connection:MetaConne
 async function contextKey(storeId:number,phone:string,connection:MetaConnection):Promise<string> {
   const row=(await pool.query(`SELECT id,order_id,is_manual FROM ai_conversations WHERE store_id=$1
     AND regexp_replace(regexp_replace(customer_phone,'[^0-9]','','g'),'^0','212')=$2
-    AND status IN ('active','confirmed','manual') ORDER BY id DESC LIMIT 1`,[storeId,metaPhone(phone)])).rows[0];
+    AND meta_phone_number_id=$3 AND status IN ('active','confirmed','manual') ORDER BY id DESC LIMIT 1`,[storeId,metaPhone(phone),connection.phone_number_id])).rows[0];
   return JSON.stringify([connection.phone_number_id,row?.id ?? null,row?.order_id ?? null,row?.is_manual ?? 0]);
 }
 
@@ -138,7 +138,7 @@ async function contextKey(storeId:number,phone:string,connection:MetaConnection)
  * and final confirmation checks as typed input. Never echo it to the customer.
  * Bind recognition to the current store/sender/conversation before release. */
 export async function processMetaAudioJob(job:any,connection:MetaConnection):Promise<{consumed:boolean;body?:string;voiceReply?:boolean}> {
-  if(connection.store_id!==job.store_id)throw Error('Audio store mismatch');
+  if(connection.store_id!==job.store_id || connection.phone_number_id!==job.phone_number_id)throw Error('Audio store mismatch');
   const finish=async(state='done')=>pool.query('UPDATE meta_whatsapp_inbox SET state=$1,lease_until=NULL WHERE message_id=$2 AND store_id=$3',[state,job.message_id,job.store_id]);
   const reply=async(body:string)=>{
     const ok=await sendMetaMessage(job.store_id,job.phone,{type:'text',text:{body}});
@@ -157,7 +157,7 @@ export async function processMetaAudioJob(job:any,connection:MetaConnection):Pro
       const text=await transcribeMetaAudio(connection,job.media_id,key);
       if(await contextKey(job.store_id,job.phone,connection)!==context){await finish('paused');return {consumed:true};}
       // Retire legacy reviews/failures for this phone before handling new audio.
-      await pool.query("UPDATE meta_whatsapp_inbox SET state='superseded' WHERE store_id=$1 AND phone=$2 AND state IN ('awaiting_audio_approval','audio_failed') AND message_id<>$3",[job.store_id,job.phone,job.message_id]);
+      await pool.query("UPDATE meta_whatsapp_inbox SET state='superseded' WHERE store_id=$1 AND phone=$2 AND phone_number_id=$4 AND state IN ('awaiting_audio_approval','audio_failed') AND message_id<>$3",[job.store_id,job.phone,job.message_id,connection.phone_number_id]);
       // Keep the worker lease: the ordinary handler owns the actual reply and
       // any order mutation, then marks this inbox job done. No extra yes/no turn.
       await pool.query(`UPDATE meta_whatsapp_inbox SET body=$1,audio_context=$2 WHERE message_id=$3 AND store_id=$4`,[text,context,job.message_id,job.store_id]);
@@ -174,7 +174,7 @@ export async function processMetaAudioJob(job:any,connection:MetaConnection):Pro
       return {consumed:true};
     }
   }
-  const pending=(await pool.query(`SELECT * FROM meta_whatsapp_inbox WHERE store_id=$1 AND phone=$2 AND state IN ('awaiting_audio_approval','audio_failed') ORDER BY created_at DESC LIMIT 1`,[job.store_id,job.phone])).rows[0];
+  const pending=(await pool.query(`SELECT * FROM meta_whatsapp_inbox WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3 AND state IN ('awaiting_audio_approval','audio_failed') ORDER BY created_at DESC LIMIT 1`,[job.store_id,job.phone,connection.phone_number_id])).rows[0];
   if(!pending)return {consumed:false};
   const reject=/^(?:لا|لا شكرا|non|no|ماشي هادا|ماشي هادشي)$/iu.test(String(job.body).trim());
   const approval=explicitConfirmation(job.body);

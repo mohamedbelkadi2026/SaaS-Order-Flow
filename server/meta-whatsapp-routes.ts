@@ -1,3 +1,5 @@
+import {registerMetaNumberRoutes} from './meta-number-routes';
+import {currentMetaSender,withMetaSender} from './meta-sender-context';
 import {registerAiDashboardRoutes} from './ai-confirmation-dashboard';
 import {sendMetaVoiceReply,VOICE_TEST_TEXT} from './meta-voice-reply';
 import type { Express } from 'express';
@@ -41,13 +43,14 @@ const safe=(fn:(req:any,res:any)=>Promise<any>)=>async(req:any,res:any)=>{
 };
 let workerStarted=false,workerBusy=false;
 export function registerMetaWhatsappRoutes(app:Express){
+ registerMetaNumberRoutes(app,sameOrigin);
  registerMetaInboxRoutes(app,sameOrigin);
  registerAiDashboardRoutes(app);
  app.get('/api/automation/meta/status',requireAuth,requireAdmin,safe(async(req,res)=>{
   const store=req.user.storeId,c=await getMetaConnection(store);
   const messages=(await pool.query(`SELECT id,phone,kind,status,error_code,created_at,updated_at FROM meta_whatsapp_messages
-    WHERE store_id=$1 ORDER BY id DESC LIMIT 30`,[store])).rows;
-  const queue=(await pool.query(`SELECT state,count(*)::int AS count FROM meta_whatsapp_content_queue WHERE store_id=$1 GROUP BY state`,[store])).rows;
+    WHERE store_id=$1 AND phone_number_id=$2 ORDER BY id DESC LIMIT 30`,[store,c?.phone_number_id || ''])).rows;
+  const queue=(await pool.query(`SELECT state,count(*)::int AS count FROM meta_whatsapp_content_queue WHERE store_id=$1 AND phone_number_id=$2 GROUP BY state`,[store,c?.phone_number_id || ''])).rows;
   res.json({voiceReplies:!!c?.voice_replies,configured:!!c,active:!!c?.active,displayPhone:c?.display_phone || '',wabaId:c?.waba_id || '',phoneNumberId:c?.phone_number_id || '',
    connectionHealth:metaConnectionHealth(c),template:metaTemplateSetup(c),appReady:ready(),pilotAllowed:pilotAllowed(store),embeddedReady:!!embeddedSignupConfig(store),
    appId:process.env.META_APP_ID || '',graphVersion:metaGraphVersion(),
@@ -60,7 +63,7 @@ export function registerMetaWhatsappRoutes(app:Express){
   const {enabled}=z.object({enabled:z.boolean()}).parse(req.body);
   const c=await getMetaConnection(req.user.storeId);
   if(!c?.active)return res.status(400).json({message:'Connectez votre WhatsApp officiel avant de choisir les réponses vocales.'});
-  await pool.query('UPDATE meta_whatsapp_connections SET voice_replies=$1 WHERE store_id=$2',[enabled,req.user.storeId]);
+  await pool.query('UPDATE meta_whatsapp_connections SET voice_replies=$1 WHERE store_id=$2 AND phone_number_id=$3',[enabled,req.user.storeId,c.phone_number_id]);
   res.json({voiceReplies:enabled});
  }));
  app.post('/api/automation/meta/audio-preview',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
@@ -81,13 +84,14 @@ export function registerMetaWhatsappRoutes(app:Express){
  }));
  app.post('/api/automation/meta/disconnect',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
   // Retain the selected channel; disconnecting must never fall back to another number.
-  await pool.query("UPDATE meta_whatsapp_connections SET active=false,token_cipher='',updated_at=now() WHERE store_id=$1",[req.user.storeId]);
+  await pool.query("UPDATE meta_whatsapp_connections SET active=false,token_cipher='',updated_at=now() WHERE store_id=$1 AND phone_number_id=$2",[req.user.storeId,currentMetaSender(req.user.storeId)]);
   res.json({disconnected:true});
  }));
  app.post('/api/automation/meta/use-green',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
+  if(Number((await pool.query('SELECT 1 FROM meta_whatsapp_connections WHERE store_id=$1',[req.user.storeId])).rowCount)>1)return res.status(409).json({message:'Le retour à Green API est réservé aux comptes ayant un seul numéro officiel.'});
   await pool.query("UPDATE meta_whatsapp_content_queue SET state='cancelled' WHERE store_id=$1 AND state='pending'",[req.user.storeId]);
-  await pool.query('DELETE FROM meta_whatsapp_windows WHERE store_id=$1',[req.user.storeId]);
-  await pool.query('DELETE FROM meta_whatsapp_connections WHERE store_id=$1',[req.user.storeId]);
+  await pool.query('DELETE FROM meta_whatsapp_magasin_senders WHERE store_id=$1',[req.user.storeId]);
+  await pool.query("UPDATE meta_whatsapp_connections SET active=false,is_default=false,token_cipher='',updated_at=now() WHERE store_id=$1",[req.user.storeId]);
   res.json({provider:'green'});
  }));
  app.post('/api/automation/meta/test',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
@@ -95,7 +99,7 @@ export function registerMetaWhatsappRoutes(app:Express){
   const phone=metaPhone(input.phone),store=req.user.storeId,outcome:{error?:string;uncertain?:boolean;messageId?:string}={};
   const connection=await getMetaConnection(store);
   if(connection?.display_phone && phone===metaPhone(connection.display_phone))return res.status(400).json({message:'Choisissez un autre numéro pour recevoir le test : le numéro connecté est l’expéditeur.'});
-  await pool.query(`INSERT INTO meta_whatsapp_consents(store_id,phone,source) VALUES($1,$2,'owner_test_consent') ON CONFLICT(store_id,phone) DO NOTHING`,[store,phone]);
+  await pool.query(`INSERT INTO meta_whatsapp_consents(store_id,phone,source,phone_number_id) VALUES($1,$2,'owner_test_consent',$3) ON CONFLICT(store_id,phone_number_id,phone) DO NOTHING`,[store,phone,connection?.phone_number_id || '']);
   let accepted=false;
   if(input.type==='template')accepted=await sendMetaOrderTemplate(store,phone,['TajerGrow','اختبار',phone,'مدينة الاختبار','عنوان الاختبار','منتج تجريبي','1','199'],outcome);
   else if(input.type==='voice')accepted=await sendMetaVoiceReply(store,phone,VOICE_TEST_TEXT,outcome);
@@ -170,15 +174,15 @@ export function registerMetaWhatsappRoutes(app:Express){
      const phone=metaPhone(message.from),body=metaIncomingText(message);
      const timestamp=Number(message.timestamp)*1000;
      if(!Number.isFinite(timestamp) || timestamp>Date.now()+60000 || timestamp< Date.now()-30*24*3600000)continue;
-     await pool.query(`INSERT INTO meta_whatsapp_windows VALUES($1,$2,$3) ON CONFLICT(store_id,phone)
-      DO UPDATE SET last_customer_message_at=greatest(meta_whatsapp_windows.last_customer_message_at,excluded.last_customer_message_at)`,[c.store_id,phone,new Date(Math.min(timestamp,Date.now()))]);
+     await pool.query(`INSERT INTO meta_whatsapp_windows(store_id,phone,last_customer_message_at,phone_number_id) VALUES($1,$2,$3,$4) ON CONFLICT(store_id,phone_number_id,phone)
+      DO UPDATE SET last_customer_message_at=greatest(meta_whatsapp_windows.last_customer_message_at,excluded.last_customer_message_at)`,[c.store_id,phone,new Date(Math.min(timestamp,Date.now())),c.phone_number_id]);
      const audio=message.type==='audio'?incomingAudio(message):null;
      await recordMetaInboxMessage(c,message,body,audio,Array.isArray(value.contacts)?value.contacts:[]);
     }
     for(const status of value.statuses || []){
      if(typeof status.id!=='string')continue;
-     const recorded=await pool.query(`INSERT INTO meta_whatsapp_status_events(store_id,message_id,status,error_code)
-      VALUES($1,$2,$3,$4) ON CONFLICT(store_id,message_id,status) DO NOTHING RETURNING id`,[c.store_id,status.id,String(status.status),Number(status.errors?.[0]?.code)||null]);
+     const recorded=await pool.query(`INSERT INTO meta_whatsapp_status_events(store_id,message_id,status,error_code,phone_number_id)
+      VALUES($1,$2,$3,$4,$5) ON CONFLICT(store_id,message_id,status) DO NOTHING RETURNING id`,[c.store_id,status.id,String(status.status),Number(status.errors?.[0]?.code)||null,c.phone_number_id]);
      if(recorded.rowCount && status.status==='failed') {
       console.warn('[META-DELIVERY-FAILED]',JSON.stringify({storeId:c.store_id,eventId:recorded.rows[0]?.id,
        errors:metaDeliveryDiagnostics(status.errors)}));
@@ -198,7 +202,7 @@ export async function processMetaJobs(){
  if(!ready() || workerBusy)return;workerBusy=true;
  try{
   const events=(await pool.query(`SELECT e.* FROM meta_whatsapp_status_events e JOIN meta_whatsapp_messages m
-    ON m.store_id=e.store_id AND m.message_id=e.message_id WHERE e.processed=false ORDER BY e.id LIMIT 100`)).rows;
+    ON m.store_id=e.store_id AND m.message_id=e.message_id AND m.phone_number_id=e.phone_number_id WHERE e.processed=false ORDER BY e.id LIMIT 100`)).rows;
   for(const e of events){
    const client=await pool.connect();try{
     await client.query('BEGIN');
@@ -214,26 +218,28 @@ export async function processMetaJobs(){
   jobs.sort((a:any,b:any)=>new Date(a.created_at).getTime()-new Date(b.created_at).getTime());
   for(const job of jobs){
    try{
-    const c=await getMetaConnection(job.store_id);if(!c?.active){await pool.query("UPDATE meta_whatsapp_inbox SET state='paused' WHERE message_id=$1",[job.message_id]);continue;}
-    if(await metaInboxPaused(job.store_id,job.phone)){await pool.query("UPDATE meta_whatsapp_inbox SET state='done',lease_until=NULL WHERE message_id=$1",[job.message_id]);continue;}
+    await withMetaSender(job.store_id,job.phone_number_id,async()=>{
+    const c=await getMetaConnection(job.store_id);if(!c?.active){await pool.query("UPDATE meta_whatsapp_inbox SET state='paused' WHERE message_id=$1",[job.message_id]);return;}
+    if(await metaInboxPaused(job.store_id,job.phone)){await pool.query("UPDATE meta_whatsapp_inbox SET state='done',lease_until=NULL WHERE message_id=$1",[job.message_id]);return;}
     const audioResult=await processMetaAudioJob(job,c);
-    if(audioResult.consumed)continue;
+    if(audioResult.consumed)return;
     if(audioResult.body)job.body=audioResult.body;
-    if(job.body==='إلغاء الطلب')await pool.query("UPDATE meta_whatsapp_content_queue SET state='cancelled' WHERE store_id=$1 AND phone=$2 AND state='pending'",[job.store_id,job.phone]);
+    if(job.body==='إلغاء الطلب')await pool.query("UPDATE meta_whatsapp_content_queue SET state='cancelled' WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3 AND state='pending'",[job.store_id,job.phone,job.phone_number_id]);
     else await flushMetaContent(job.store_id,job.phone);
     const {handleIncomingMessage}=await import('./ai-agent');
     await handleIncomingMessage(job.store_id,job.phone,job.body,audioResult.voiceReply===true,job.referral_text || "");
     await pool.query("UPDATE meta_whatsapp_inbox SET state='done',lease_until=NULL WHERE message_id=$1",[job.message_id]);
+    });
    }catch{
     // Unknown send outcomes must be reviewed rather than automatically duplicated.
     await pool.query("UPDATE meta_whatsapp_inbox SET state='failed',lease_until=NULL WHERE message_id=$1",[job.message_id]).catch(()=>{});
    }
   }
-  const contentPhones=(await pool.query(`SELECT DISTINCT q.store_id,q.phone FROM meta_whatsapp_content_queue q
-   JOIN meta_whatsapp_windows w ON w.store_id=q.store_id AND w.phone=q.phone
-   JOIN meta_whatsapp_connections c ON c.store_id=q.store_id AND c.active=true
+  const contentPhones=(await pool.query(`SELECT DISTINCT q.store_id,q.phone,q.phone_number_id FROM meta_whatsapp_content_queue q
+   JOIN meta_whatsapp_windows w ON w.store_id=q.store_id AND w.phone=q.phone AND w.phone_number_id=q.phone_number_id
+   JOIN meta_whatsapp_connections c ON c.store_id=q.store_id AND c.phone_number_id=q.phone_number_id AND c.active=true
    WHERE q.state='pending' AND w.last_customer_message_at>now()-interval '24 hours' LIMIT 10`)).rows;
-  for(const target of contentPhones)await flushMetaContent(target.store_id,target.phone);
+  for(const target of contentPhones)await withMetaSender(target.store_id,target.phone_number_id,()=>flushMetaContent(target.store_id,target.phone));
   await pool.query("UPDATE meta_whatsapp_inbox SET state='uncertain' WHERE state='processing' AND lease_until<now()");
  }catch{ /* Optional provider: keep other integrations operational if not configured. */ }
  finally{workerBusy=false;}

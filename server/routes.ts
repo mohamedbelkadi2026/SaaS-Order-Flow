@@ -1,3 +1,4 @@
+import { withMetaSender } from './meta-sender-context';
 import { shippingAccountMatches } from "./services/carriers/account-scope";
 import { saveStockVariants } from "./services/save-stock-variants";
 import { registerMetaWhatsappRoutes } from "./meta-whatsapp-routes";
@@ -19688,9 +19689,8 @@ function ensureHeaders(sheet) {
   app.get("/api/automation/conversations/:id/messages", requireAuth, async (req: any, res: any) => {
     const conv = await storage.getAiConversation(Number(req.params.id));
     if (!conv || conv.storeId !== req.user!.storeId!) return res.status(404).json({ message: "Introuvable" });
-    const logs = conv.orderId
-      ? await storage.getAiLogs(conv.storeId, conv.orderId)
-      : await storage.getAiLogs(conv.storeId, undefined, conv.id);
+    const readLogs = () => conv.orderId ? storage.getAiLogs(conv.storeId, conv.orderId) : storage.getAiLogs(conv.storeId, undefined, conv.id);
+    const logs = conv.metaPhoneNumberId ? await withMetaSender(conv.storeId,conv.metaPhoneNumberId,readLogs) : await readLogs();
     res.json(logs);
   });
 
@@ -19718,6 +19718,7 @@ function ensureHeaders(sheet) {
     try {
       const conv = await storage.getAiConversation(Number(req.params.id));
       if (!conv || conv.storeId !== req.user!.storeId!) return res.status(404).json({ message: "Introuvable" });
+      const sendInChannel = async () => {
       const { message } = req.body;
       if (!message?.trim()) return res.status(400).json({ message: "Message vide" });
 
@@ -19752,6 +19753,8 @@ function ensureHeaders(sheet) {
       const sent = await sendWhatsAppMessage(conv.customerPhone, message, conv.storeId);
       if (!sent) return res.status(502).json({ message: "Message non envoyé. Vérifiez la connexion Green API de ce magasin." });
       res.json({ success: true, autopaused });
+      };
+      await (conv.metaPhoneNumberId ? withMetaSender(conv.storeId,conv.metaPhoneNumberId,sendInChannel) : sendInChannel());
     } catch (err: any) { res.status(500).json({ message: err.message }); }
   });
 

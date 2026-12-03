@@ -1,3 +1,4 @@
+import {currentMetaSender} from '../server/meta-sender-context.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -11,22 +12,22 @@ const read = p => readFile(new URL('../' + p, import.meta.url), 'utf8');
 const strip = s => stripTypeScriptTypes(s, { mode: 'transform' });
 const asModule = s => import('data:text/javascript;base64,' + Buffer.from(strip(s)).toString('base64'));
 const { aiSourceMatches, aiProductsMatch } = await asModule(await read('shared/ai-order-scope.ts'));
-const orders = pgTable('orders', { id: serial('id').primaryKey(), storeId: integer('store_id'), status: text('status'), source: text('source'), customerPhone: text('customer_phone'), customerName: text('customer_name') });
+const orders = pgTable('orders', { id: serial('id').primaryKey(), storeId: integer('store_id'), status: text('status'), source: text('source'), customerPhone: text('customer_phone'), customerName: text('customer_name'), magasinId:integer('magasin_id') });
 const products = pgTable('products', { id: serial('id').primaryKey(), storeId: integer('store_id') });
 const orderItems = pgTable('order_items', { id: serial('id').primaryKey(), orderId: integer('order_id'), productId: integer('product_id') });
 const aiSettings = pgTable('ai_settings', { storeId: integer('store_id').primaryKey(), scopeMode: text('scope_mode'), enabled: integer('enabled'), enabledProductIds: jsonb('enabled_product_ids'), systemPrompt: text('system_prompt'), greenApiInstanceId:text('green_api_instance_id'), greenApiApiToken:text('green_api_api_token'), openrouterApiKey:text('openrouter_api_key'), openaiApiKey:text('openai_api_key') });
-const aiConversations = pgTable('ai_conversations', { id: serial('id').primaryKey(), storeId: integer('store_id'), orderId: integer('order_id'), customerPhone: text('customer_phone'), customerName: text('customer_name'), status: text('status'), isNewLead: integer('is_new_lead'), isManual: integer('is_manual'), conversationStep: integer('conversation_step') });
+const aiConversations = pgTable('ai_conversations', { metaPhoneNumberId:text('meta_phone_number_id'), id: serial('id').primaryKey(), storeId: integer('store_id'), orderId: integer('order_id'), customerPhone: text('customer_phone'), customerName: text('customer_name'), status: text('status'), isNewLead: integer('is_new_lead'), isManual: integer('is_manual'), conversationStep: integer('conversation_step') });
 const source = await read('server/ai-agent.ts');
 const triggerSource = source.slice(source.indexOf('async function reserveAiOutreach('), source.indexOf('/* ═════════', source.indexOf('export async function triggerAIForNewOrder(')));
 const jobSource = (await read('server/ai-confirmation-job.ts')).split('\n').filter(l => !l.startsWith('import ')).join('\n');
 async function setup() {
   const pg = new PGlite();
-  await pg.exec(`CREATE TABLE orders(id serial PRIMARY KEY,store_id int,status text,source text,customer_phone text,customer_name text);
+  await pg.exec(`CREATE TABLE orders(id serial PRIMARY KEY,store_id int,status text,source text,customer_phone text,customer_name text,magasin_id int);
     CREATE TABLE products(id serial PRIMARY KEY,store_id int);
     CREATE TABLE order_items(id serial PRIMARY KEY,order_id int,product_id int);
-    CREATE TABLE meta_whatsapp_connections(store_id int,active boolean);
+    CREATE TABLE meta_whatsapp_connections(store_id int,active boolean,is_default boolean,phone_number_id text);CREATE TABLE meta_whatsapp_magasin_senders(store_id int,magasin_id int,phone_number_id text);
  CREATE TABLE ai_settings(store_id int PRIMARY KEY,scope_mode text,enabled int,enabled_product_ids jsonb,system_prompt text,green_api_instance_id text,green_api_api_token text,openrouter_api_key text,openai_api_key text);
-    CREATE TABLE ai_conversations(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text,status text,is_new_lead int DEFAULT 0,is_manual int,conversation_step int);`);
+    CREATE TABLE ai_conversations(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text,status text,is_new_lead int DEFAULT 0,is_manual int,conversation_step int,meta_phone_number_id text);`);
   await pg.exec(await read('migrations/2026_10_28_ai_confirmation_candidates.sql'));
   const db = drizzle(pg), sent = [], logs = [], lockSql = [];
   const storage = {
@@ -43,7 +44,7 @@ async function setup() {
     } })));
     return typeof target[prop] === 'function' ? target[prop].bind(target) : target[prop];
   } });
-  const ctx = { db: triggerDb, storage, orders, orderItems, aiConversations, eq, and, sql,
+  const ctx = { currentMetaSender,withOrderMetaSender:async(store,order,run)=>run(),db: triggerDb, storage, orders, orderItems, aiConversations, eq, and, sql,
     aiSourceMatches, aiProductsMatch, console: { log(){}, warn(){}, error(e){ throw new Error(e); } },
     getMetaConnection:async()=>null, storeCanAutoConfirm: async () => true, getOrderContext: async () => ({ productName:'Test' }),
     getStoreName: async () => 'Test store', broadcastToStore(){}, queueWhatsApp: async (...args) => sent.push(args), sendWhatsAppButtons: async () => false, sendWhatsAppMessage: async (...args) => { sent.push(args); return true; }, Date };
@@ -248,5 +249,14 @@ test('uncertain button delivery never falls back to a duplicate text',async()=>{
   assert.equal(t.sent.length,0);
   assert.equal(t.logs.filter(l=>l.role==='assistant').length,0);
   assert.equal(t.logs.at(-1).message,'Résultat incertain');
+ }finally{await t.pg.close();}
+});
+test('outreach reserves the same customer independently per business number and rejects a cross-number retry',async()=>{
+ const {withMetaSender}=await import('../server/meta-sender-context.ts');const t=await setup();try{
+ await t.setting({});const a=await t.add({customerPhone:'+212600000001'}),b=await t.add({customerPhone:'+212600000001'});
+ await withMetaSender(91,'111111',()=>t.trigger(91,a.id,a.customerPhone,'Client'));
+ await withMetaSender(91,'222222',()=>t.trigger(91,b.id,b.customerPhone,'Client'));
+ const rows=await t.db.select().from(aiConversations);assert.equal(rows.length,2);assert.deepEqual(rows.map(c=>c.metaPhoneNumberId),['111111','222222']);assert.equal(t.sent.length,2);
+ await withMetaSender(91,'222222',()=>t.trigger(91,a.id,a.customerPhone,'Client',undefined,true));assert.equal(t.sent.length,2);
  }finally{await t.pg.close();}
 });

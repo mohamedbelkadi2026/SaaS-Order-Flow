@@ -1,3 +1,5 @@
+import { currentMetaSender, withMetaSender, withoutMetaSender } from './meta-sender-context';
+import { withOrderMetaSender } from './meta-sender-routing';
 import {getAiCityContext,matchAiCarrierCity,resolveAiCityValues} from './ai-delivery-city';
 import {matchSalesEntryProduct,salesOrderFollowUp} from './whatsapp-sales-entry';
 import {sendMetaVoiceReply} from './meta-voice-reply';
@@ -606,12 +608,13 @@ async function deliverWhatsAppReply(storeId:number,phone:string,message:string,v
   return sendWhatsAppMessage(phone,message,storeId);
 }
 
-const waQueue = new Map<number, Array<{ phone: string; message: string; voiceReply: boolean }>>();
+const waQueue = new Map<number, Array<{ phone: string; message: string; voiceReply: boolean; senderId?: string }>>();
 const waProcessing = new Set<number>();
 
 export async function queueWhatsApp(storeId: number, phone: string, message: string, voiceReply = false): Promise<void> {
   if (!waQueue.has(storeId)) waQueue.set(storeId, []);
-  waQueue.get(storeId)!.push({ phone, message, voiceReply });
+  const senderId = currentMetaSender(storeId) ?? (await getMetaConnection(storeId))?.phone_number_id;
+  waQueue.get(storeId)!.push({ phone, message, voiceReply, senderId });
   if (!waProcessing.has(storeId)) {
     processWaQueue(storeId).catch(console.error);
   }
@@ -622,9 +625,9 @@ async function processWaQueue(storeId: number): Promise<void> {
   const queue = waQueue.get(storeId) ?? [];
   while (queue.length > 0) {
     const item = queue.shift()!;
-    if (await storeCanAutoConfirm(storeId)) {
-      await deliverWhatsAppReply(storeId,item.phone,item.message,item.voiceReply);
-    }
+    const deliver = async () => { if (await storeCanAutoConfirm(storeId)) await deliverWhatsAppReply(storeId,item.phone,item.message,item.voiceReply); };
+    try { await (item.senderId ? withMetaSender(storeId,item.senderId,deliver) : withoutMetaSender(deliver)); }
+    catch (error) { console.error('[WhatsApp queue] Delivery failed', error); }
     if (queue.length > 0) {
       await new Promise(r => setTimeout(r, 10000));
     }
@@ -1069,20 +1072,24 @@ ${JSON_OUTPUT_RULE}`;
 ════════════════════════════════════════════════════════════════ */
 async function reserveAiOutreach(storeId: number, orderId: number, customerPhone: string, customerName: string, retry = false) {
   return db.transaction(async tx => {
+    const senderId = currentMetaSender(storeId) ?? null;
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`ai-order:${storeId}:${orderId}`}))`);
     const phoneKey = customerPhone.replace(/\D/g, "").replace(/^0/, "212");
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`ai-confirm:${storeId}:${phoneKey}`}))`);
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`ai-confirm:${storeId}:${senderId ?? "green"}:${phoneKey}`}))`);
     const [live] = await tx.select({ status: orders.status }).from(orders)
       .where(and(eq(orders.id, orderId), eq(orders.storeId, storeId)));
     if (live?.status !== "nouveau") return null;
-    const [handled] = await tx.select({ id: aiConversations.id, status: aiConversations.status }).from(aiConversations)
+    const [handled] = await tx.select({ id: aiConversations.id, status: aiConversations.status, senderId: aiConversations.metaPhoneNumberId }).from(aiConversations)
       .where(and(eq(aiConversations.storeId, storeId), eq(aiConversations.orderId, orderId))).limit(1);
     if (handled) {
+      if (handled.senderId !== senderId) return null;
       if (handled.status !== "send_failed" && !retry) return null;
       const [restarted] = await tx.update(aiConversations).set({ status: "active" }).where(eq(aiConversations.id, handled.id)).returning();
       return restarted;
     }
     const [busy] = await tx.select({ id: aiConversations.id }).from(aiConversations).where(and(
       eq(aiConversations.storeId, storeId), eq(aiConversations.status, "active"),
+      sql`${aiConversations.metaPhoneNumberId} IS NOT DISTINCT FROM ${senderId}`,
       // Deleted/completed order chats must not reserve a phone forever. Keep
       // genuine sales leads and conversations for an existing Nouveau order.
       sql`(coalesce(${aiConversations.isNewLead}, 0) = 1 OR EXISTS (
@@ -1093,7 +1100,7 @@ async function reserveAiOutreach(storeId: number, orderId: number, customerPhone
     )).limit(1);
     if (busy) return null; // Keep the ongoing conversation; retry this order later.
     const [created] = await tx.insert(aiConversations).values({
-      storeId, orderId, customerPhone, customerName: customerName || null,
+      storeId, orderId, customerPhone, customerName: customerName || null, metaPhoneNumberId: senderId,
       status: "active", isManual: 0, conversationStep: 1,
     }).returning();
     return created;
@@ -1101,6 +1108,17 @@ async function reserveAiOutreach(storeId: number, orderId: number, customerPhone
 }
 
 export async function triggerAIForNewOrder(
+  storeId: number,
+  orderId: number,
+  customerPhone: string,
+  customerName: string,
+  productId?: number | null,
+  retry = false,
+): Promise<void> {
+  return withOrderMetaSender(storeId, orderId, () => triggerAIForNewOrderInner(storeId, orderId, customerPhone, customerName, productId, retry));
+}
+
+async function triggerAIForNewOrderInner(
   storeId: number,
   orderId: number,
   customerPhone: string,
@@ -1222,6 +1240,17 @@ export async function triggerRecoveryMessage(
   productName: string,
   stockQty: number | null,
 ): Promise<void> {
+  return withOrderMetaSender(storeId, orderId, () => triggerRecoveryMessageInner(storeId, orderId, customerPhone, customerName, productName, stockQty));
+}
+
+async function triggerRecoveryMessageInner(
+  storeId: number,
+  orderId: number,
+  customerPhone: string,
+  customerName: string,
+  productName: string,
+  stockQty: number | null,
+): Promise<void> {
   if (!(await storeCanAutoConfirm(storeId))) {
     console.warn("[Recovery] No AI key for store", storeId, "— skipping");
     return;
@@ -1299,6 +1328,7 @@ export async function handleIncomingMessage(
         .where(drAnd(
           drEq(ordersTable.storeId, storeId),
           drIn(ordersTable.customerPhone, phoneVariants),
+          currentMetaSender(storeId) ? sql`EXISTS (SELECT 1 FROM ai_conversations sc WHERE sc.store_id=${ordersTable.storeId} AND sc.order_id=${ordersTable.id} AND sc.meta_phone_number_id=${currentMetaSender(storeId)})` : undefined,
         ))
         .orderBy(drDesc(ordersTable.id))
         .limit(10)
@@ -2289,6 +2319,18 @@ export async function handleIncomingMessage(
    Sends proactive WhatsApp message + logs to DB + admin Live Chat
 ════════════════════════════════════════════════════════════════ */
 export async function triggerShipmentNotification(
+  storeId: number,
+  orderId: number,
+  customerPhone: string,
+  customerName: string,
+  productName: string,
+  trackNumber?: string | null,
+  shippingProvider?: string | null,
+): Promise<void> {
+  return withOrderMetaSender(storeId, orderId, () => triggerShipmentNotificationInner(storeId, orderId, customerPhone, customerName, productName, trackNumber, shippingProvider));
+}
+
+async function triggerShipmentNotificationInner(
   storeId: number,
   orderId: number,
   customerPhone: string,

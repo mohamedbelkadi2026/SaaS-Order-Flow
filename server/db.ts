@@ -1,3 +1,4 @@
+import { META_MULTI_NUMBER_SCHEMA_SQL } from "./meta-multi-number-schema";
 import { META_WHATSAPP_SCHEMA_SQL } from "./meta-whatsapp-schema";
 import { SENDIT_STATUS_REPAIR_SQL } from "./sendit-status-repair";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -1136,6 +1137,7 @@ export async function initializeDatabase(): Promise<void> {
     }
 
     await client.query(META_WHATSAPP_SCHEMA_SQL);
+    await client.query(META_MULTI_NUMBER_SCHEMA_SQL);
     const senditRepair = await client.query(SENDIT_STATUS_REPAIR_SQL);
     console.log(`[DATABASE] Sendit classification repair: ${senditRepair.rowCount ?? 0} contradiction(s) corrected`);
 

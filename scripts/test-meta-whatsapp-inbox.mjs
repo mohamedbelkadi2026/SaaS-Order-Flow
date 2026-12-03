@@ -1,3 +1,5 @@
+import {migrateMetaFixture} from './meta-multi-number-fixture.mjs';
+import {currentMetaSender,withMetaSender,withoutMetaSender} from '../server/meta-sender-context.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -16,9 +18,9 @@ async function fixture(){
  INSERT INTO ai_conversations VALUES(1,91,1,'0612345678','Site buyer'),(2,92,2,'0612345678','Foreign buyer');`);
  await pg.exec(schema);await pg.exec(schema);
  const pool={query:async(sql,args)=>{const r=await pg.query(sql,args);return {...r,rowCount:r.affectedRows || r.rows.length};}};
- await pool.query(`INSERT INTO meta_whatsapp_connections(store_id,waba_id,phone_number_id,token_cipher,active) VALUES(91,'999991','111111','token91',true),(92,'999992','222222','token92',true)`);
+ await pool.query(`INSERT INTO meta_whatsapp_connections(store_id,waba_id,phone_number_id,token_cipher,active) VALUES(91,'999991','111111','token91',true),(92,'999992','222222','token92',true)`);await migrateMetaFixture(pg);
  const sent=[],events=[];let uncertain=false;
- const context={...core,pool,decrypt:t=>t,broadcastToStore:(...args)=>events.push(args),metaGraph:async(token,endpoint,options)=>{
+ const context={currentMetaSender,withMetaSender,...core,pool,decrypt:t=>t,broadcastToStore:(...args)=>events.push(args),metaGraph:async(token,endpoint,options)=>{
   sent.push({token,endpoint,options});if(uncertain)throw new core.MetaApiError(0,true);return {messages:[{id:'sent-'+sent.length}]};
  },Date,console,Buffer,URL,AbortSignal,process:{env:{}}};
  const service=vm.runInNewContext(clean(await read('server/meta-whatsapp-service.ts'))+';({sendMetaMessage,getMetaConnection,metaWindowOpen,metaInboxPaused})',context);
@@ -28,16 +30,16 @@ async function fixture(){
  api.registerMetaInboxRoutes(app,origin);
  const call=async(method,url,{store=91,query={},body={},params={}}={})=>{
   let status=200,data;const res={set(){return this;},status(n){status=n;return this;},json(v){data=JSON.parse(JSON.stringify(v));return this;},end(){},send(v){data=v;return this;}};
-  await mounted.get(method+' '+url)({user:{storeId:store},query,body,params},res);return {status,data};
+  await withMetaSender(store,store===91?'111111':'222222',()=>mounted.get(method+' '+url)({user:{storeId:store},query,body,params},res));return {status,data};
  };
- let seq=0;const record=async(phone='212601687137',store=91,extra={})=>api.recordMetaInboxMessage({store_id:store},{id:'msg-'+(++seq),from:phone,type:'text',...extra},extra.type&&extra.type!=='text'?null:'Salam',null,[{wa_id:phone,profile:{name:store===91?'Own contact':'Foreign contact'}}]);
+ let seq=0;const record=async(phone='212601687137',store=91,extra={})=>api.recordMetaInboxMessage({store_id:store,phone_number_id:store===91?'111111':'222222'},{id:'msg-'+(++seq),from:phone,type:'text',...extra},extra.type&&extra.type!=='text'?null:'Salam',null,[{wa_id:phone,profile:{name:store===91?'Own contact':'Foreign contact'}}]);
  return {pg,pool,service,api,call,record,sent,events,middleware,auth,origin,setUncertain:v=>uncertain=v};
 }
 test('raw inbound inbox works without AI, isolates tenants, deduplicates and distinguishes website context',async()=>{
  const f=await fixture();try{
  await f.record();await f.record('212612345678');await f.record('212601687137',92);
  const message={id:'dedupe',from:'212601687137',type:'image',image:{id:'444444',mime_type:'image/jpeg',caption:'Product'}};
- await f.api.recordMetaInboxMessage({store_id:91},message,null,null,[]);await f.api.recordMetaInboxMessage({store_id:91},message,null,null,[]);
+ await f.api.recordMetaInboxMessage({store_id:91,phone_number_id:'111111'},message,null,null,[]);await f.api.recordMetaInboxMessage({store_id:91,phone_number_id:'111111'},message,null,null,[]);
  const chats=await f.call('GET','/api/automation/meta/inbox/chats');assert.equal(chats.status,200);assert.equal(chats.data.chats.length,2);
  const direct=chats.data.chats.find(c=>c.id==='212601687137'),site=chats.data.chats.find(c=>c.id==='212612345678');
  assert.equal(direct.origin,'direct');assert.equal(direct.unreadCount,2);assert.equal(direct.name,'Own contact');assert.equal(site.origin,'order');assert.equal(site.orderNumber,'SITE-123');
@@ -65,7 +67,7 @@ test('history, unread read-through, stable same-timestamp pagination and media o
  assert.equal((await f.call('GET','/api/automation/meta/inbox/chats')).data.chats[0].unreadCount,1);
  assert.equal((await f.call('GET','/api/automation/meta/inbox/messages',{query:{phone:'212600000002'}})).status,404);
  assert.equal((await f.call('GET','/api/automation/meta/inbox/media/:id',{params:{id:'999999'}})).status,404);
- await f.pool.query(`INSERT INTO meta_whatsapp_inbox(message_id,store_id,phone,body,created_at) SELECT 'bulk-'||n,91,'212601687137','History','2026-01-01T12:00:00.123456Z'::timestamptz FROM generate_series(1,105) n`);
+ await f.pool.query(`INSERT INTO meta_whatsapp_inbox(message_id,store_id,phone,body,created_at,phone_number_id) SELECT 'bulk-'||n,91,'212601687137','History','2026-01-01T12:00:00.123456Z'::timestamptz,'111111' FROM generate_series(1,105) n`);
  const a=(await f.call('GET','/api/automation/meta/inbox/messages',{query:{phone:'212601687137'}})).data;
  const b=(await f.call('GET','/api/automation/meta/inbox/messages',{query:{phone:'212601687137',before:a.before,beforeId:a.beforeId}})).data;
  assert.equal(a.messages.length,100);assert.equal(b.messages.length,7);assert.equal(new Set([...a.messages,...b.messages].map(m=>m.id)).size,107);
@@ -76,7 +78,7 @@ test('manual sends enforce window and ownership, persist body, dedupe and pause 
  const f=await fixture();try{
  await f.record();const body={phone:'212601687137',message:'Wa3likom salam',requestId:'11111111-1111-4111-8111-111111111111'};
  assert.equal((await f.call('POST','/api/automation/meta/inbox/messages',{body})).status,409);assert.equal(f.sent.length,0);
- await f.pool.query("INSERT INTO meta_whatsapp_windows VALUES(91,'212601687137',now()),(91,'212612345678',now()),(92,'212601687137',now())");
+ await f.pool.query("INSERT INTO meta_whatsapp_windows(store_id,phone,last_customer_message_at,phone_number_id) VALUES(91,'212601687137',now(),'111111'),(91,'212612345678',now(),'111111'),(92,'212601687137',now(),'222222')");
  assert.equal((await f.call('POST','/api/automation/meta/inbox/messages',{store:92,body})).status,404);
  assert.equal((await f.call('POST','/api/automation/meta/inbox/messages',{body:{...body,message:''}})).status,400);
  assert.equal((await f.call('POST','/api/automation/meta/inbox/messages',{body})).status,200);
