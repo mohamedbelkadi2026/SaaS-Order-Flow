@@ -358,6 +358,8 @@ export interface CarrierShipInput {
   // store_integrations.credentials.ameexProductKey rather than guessing).
   // Defaults to "id" so existing stock-managed accounts see no change.
   ameexProductKey?: string;
+  // Per-Ameex-account product fitting permission; omitted preserves the legacy YES.
+  ameexAllowTry?: boolean;
   // ── Ameex SIMPLE vs STOCK ─────────────────────────────────────────────────
   // ameexProductKey above decides WHICH key identifies the article; this
   // decides whether Ameex looks at the products[] array at all. Their API's
@@ -694,7 +696,7 @@ function buildAmeexPayload(input: CarrierShipInput): Record<string, unknown> {
 
     replace:   "false", // "true" is only for Ameex's exchange/replacement-parcel flow (paired with exchange_code, which this platform doesn't set) — was incorrectly copied from their Postman EXAMPLE and defaulted on every normal order, causing every shipment to show as "Échange" in Ameex's dashboard
     open:      input.canOpen ? "YES" : "NO",
-    try:       "YES",
+    try:       input.ameexAllowTry === false ? "NO" : "YES",
     fragile:   "0",
 
     // ── Customer info — ENGLISH field names per official Ameex Postman docs ──

@@ -2906,6 +2906,7 @@ export async function registerRoutes(
                     ameexItems:           ameexStock.ameexItems,
                     ameexMissingRefs:     ameexStock.ameexMissingRefs,
                     ameexProductKey:      (orderCreds as any).settings?.ameexProductKey || (orderCreds as any).ameexProductKey || 'id',
+                    ameexAllowTry:        (orderCreds as any).settings?.ameexAllowTry !== false,
                   } : {}),
                   cityId:           nearyaRegionId ?? ameexCityId ?? ecCityId ?? ozonCityId ?? vitipsCityAbbr ?? waselexCityId,
                   nearyaRegionId,
@@ -4448,6 +4449,9 @@ export async function registerRoutes(
       if (!carrierName || !rawApiKey) {
         return res.status(400).json({ message: "carrierName et apiKey sont obligatoires" });
       }
+      if (String(carrierName).toLowerCase() === 'ameex' && req.body.settings?.ameexAllowTry !== undefined && typeof req.body.settings.ameexAllowTry !== 'boolean') {
+        return res.status(400).json({ message: "L’autorisation d’essayage Ameex doit être Oui ou Non." });
+      }
       // Ozon Express requires a numeric Customer ID alongside the API key.
       if (String(carrierName).toLowerCase() === 'ozonexpress') {
         const cid = String(req.body.settings?.ozonExpressCustomerId ?? "").trim();
@@ -4574,6 +4578,9 @@ export async function registerRoutes(
       if (!acct || acct.storeId !== storeId) return res.status(404).json({ message: "Compte introuvable" });
 
       const { connectionName, apiKey: rawPatchKey, apiSecret: rawPatchSecret, apiUrl, storeName, carrierStoreName, networkId, assignmentRule, isDefault, isActive, assignmentData, deliveryFee: patchDeliveryFee, settings: bodySettings } = req.body;
+      if (acct.carrierName.toLowerCase() === 'ameex' && bodySettings?.ameexAllowTry !== undefined && typeof bodySettings.ameexAllowTry !== 'boolean') {
+        return res.status(400).json({ message: "L’autorisation d’essayage Ameex doit être Oui ou Non." });
+      }
       const cleanKey = (s: string | undefined | null) =>
         (s || "").replace(/[\r\n\t\x00-\x1F\x7F]/g, "").trim();
       const tokenUpdated = !!(rawPatchKey && rawPatchKey !== "");
@@ -18148,6 +18155,7 @@ function ensureHeaders(sheet) {
           ameexItems:           singleAmeexStock.ameexItems,
           ameexMissingRefs:     singleAmeexStock.ameexMissingRefs,
           ameexProductKey:      (creds as any).settings?.ameexProductKey || (creds as any).ameexProductKey || 'id',
+          ameexAllowTry:        (creds as any).settings?.ameexAllowTry !== false,
         } : {}),
         cityId:           singleNearyaRegionId ?? singleAmeexCityId ?? singleEcCityId ?? singleOzonCityId ?? singleVitipsCityAbbr ?? singleWaselexCityId,
         nearyaRegionId:   singleNearyaRegionId,
