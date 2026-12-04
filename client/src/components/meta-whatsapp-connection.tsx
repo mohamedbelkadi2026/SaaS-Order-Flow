@@ -92,6 +92,8 @@ export default function MetaWhatsappConnection({confirmationEnabled=false}:{conf
  const templateReady=!!s?.active && !needsReconnect && !!s?.template?.ready;
  const templateLabels:Record<string,string>={NOT_CREATED:'Préparation automatique',PENDING:'En cours de validation par Meta',APPROVED:'Message approuvé',REJECTED:'Message refusé par Meta',PAUSED:'Message suspendu par Meta',DISABLED:'Message désactivé par Meta',INCOMPATIBLE:'Message à vérifier',ERROR:'Préparation à réessayer',UNKNOWN:'Vérification en cours'};
  const sameTestPhone=!!testPhone && testPhone.replace(/\D/g,'').replace(/^0(?=\d{9}$)/,'212')===s?.displayPhone.replace(/\D/g,'');
+ const businessPhone=(s?.displayPhone || '').replace(/\D/g,'');
+ const chatUrl=/^[1-9]\d{6,14}$/.test(businessPhone)?`https://wa.me/${businessPhone}?text=${encodeURIComponent('سلام')}`:null;
  const input='w-full rounded-xl border border-zinc-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400';
  return <section className="rounded-2xl border border-indigo-100 bg-white shadow-sm overflow-hidden" data-testid="meta-whatsapp-panel">
   <div className="bg-indigo-950 text-white p-6 flex items-start justify-between gap-4"><div><p className="text-xs uppercase tracking-widest text-indigo-200 mb-2">WhatsApp Business officiel</p><h3 className="text-xl font-bold text-white">Connectez WhatsApp à votre boutique</h3><p className="text-sm text-indigo-100 mt-2">Votre numéro, votre compte Meta, vos conversations.</p></div><ShieldCheck className="w-8 h-8 text-emerald-300 shrink-0"/></div>
@@ -103,6 +105,12 @@ export default function MetaWhatsappConnection({confirmationEnabled=false}:{conf
      <p className="font-semibold">{needsReconnect?'Votre compte doit être reconnecté.':'Votre numéro WhatsApp est connecté.'}</p>
      <p>{needsReconnect?'Renouvelez l’autorisation avec Meta pour reprendre les envois.':templateReady?(confirmationEnabled?'La Confirmation IA est activée pour les nouvelles commandes.':'Le message de confirmation est prêt. Activez la Confirmation IA ci-dessous pour les nouvelles commandes.'):'TajerGrow prépare votre message de confirmation. Votre numéro reste connecté pendant cette étape.'}</p>
     </div>}
+    {s.active&&!needsReconnect&&chatUrl&&<div className="rounded-xl border border-indigo-100 bg-indigo-50 p-4 space-y-3" data-testid="meta-open-reply-window">
+     <h4 className="text-sm font-semibold text-indigo-950">Tester les réponses sans attendre le modèle</h4>
+     <p className="text-sm text-indigo-950">Depuis votre WhatsApp personnel, ouvrez la discussion avec <strong>{s.displayPhone}</strong>, puis envoyez « سلام ». La réception de ce message autorise les réponses pendant 24 heures uniquement avec le numéro personnel qui l’a envoyé.</p>
+     <a href={chatUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white" data-testid="meta-open-whatsapp"><Link2 className="h-4 w-4"/>Ouvrir WhatsApp et envoyer « سلام »</a>
+     <p className="text-xs text-indigo-800">Le message est prérempli : appuyez sur Envoyer dans WhatsApp, puis revenez ici pour tester la réponse. Cliquer sur le lien seul ne suffit pas. Pour contacter un client en premier, le modèle doit être approuvé.</p>
+    </div>}
     <div className="grid gap-3 sm:grid-cols-3" aria-label="Étapes de configuration WhatsApp">
      {[
       {title:'1. Connecter WhatsApp',done:!!s.active&&!needsReconnect,text:s.active&&!needsReconnect?'Numéro connecté':'Autorisez la connexion avec Meta'},
@@ -112,7 +120,7 @@ export default function MetaWhatsappConnection({confirmationEnabled=false}:{conf
     </div>
     {s.active&&!needsReconnect&&<div className="rounded-xl border border-zinc-200 p-4 space-y-3" data-testid="meta-template-setup">
      <div className="flex items-start justify-between gap-3"><div><h4 className="font-semibold text-sm">Message de confirmation</h4><p className="text-sm text-zinc-600 mt-1" role="status">{templateLabels[s.template?.status]||'Vérification en cours'}</p></div><button type="button" disabled={!!busy} onClick={()=>void action('template',async()=>{setSetupError('');await post('template',{refresh:true});})} className="shrink-0 rounded-lg border px-3 py-2 text-xs disabled:opacity-40"><RefreshCw className="w-3 h-3 inline mr-1"/>Actualiser</button></div>
-     <p className="text-xs text-zinc-500">{templateReady?'La confirmation contient les informations de la commande et les boutons Confirmer, Modifier et Annuler.':s.template?.status==='REJECTED'?'Meta a refusé ce message. Contactez le support TajerGrow pour corriger le modèle.':s.template?.status==='INCOMPATIBLE'?'Le message existant ne correspond pas à la confirmation de commande. Le support TajerGrow doit le vérifier.':'Le message est préparé et soumis automatiquement à Meta. Sa validation est nécessaire avant le premier envoi et peut prendre jusqu’à 24 h. Vous pouvez quitter cette page.'}</p>
+     <p className="text-xs text-zinc-500">{templateReady?'La confirmation contient les informations de la commande et les boutons Confirmer, Modifier et Annuler.':s.template?.status==='REJECTED'?'Meta a refusé ce message. Contactez le support TajerGrow pour corriger le modèle.':s.template?.status==='INCOMPATIBLE'?'Le message existant ne correspond pas à la confirmation de commande. Le support TajerGrow doit le vérifier.':'Le message est préparé et soumis automatiquement à Meta. Sa validation est nécessaire pour commencer une conversation avec un client et peut prendre jusqu’à 24 h. Vous pouvez déjà tester les réponses après un message reçu, avec le bouton WhatsApp ci-dessus. Vous pouvez quitter cette page.'}</p>
      {(s.template?.error||setupError)&&<p role="alert" className="text-sm text-amber-800">{s.template?.error||setupError}</p>}
     </div>}
     {(!s.active||needsReconnect||changeNumber)&&<div className="space-y-4">
