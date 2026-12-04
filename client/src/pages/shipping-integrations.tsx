@@ -211,6 +211,7 @@ function ConnectModal({ providerId, providerName, existingAccount, onClose }: Co
   const [ameexStoreName, setAmeexStoreName] = useState<string>(existingAccount?.carrierStoreName || "");
   const [ameexApiId,     setAmeexApiId]     = useState<string>("");
   const [ameexProductKey, setAmeexProductKey] = useState<string>((existingAccount?.settings as any)?.ameexProductKey || "id");
+  const [ameexAllowTry, setAmeexAllowTry] = useState<boolean>((existingAccount?.settings as any)?.ameexAllowTry !== false);
   // Ameex SIMPLE vs STOCK. ameexProductKey decides WHICH key names the article;
   // this decides whether Ameex reads the products[] array at all. Under SIMPLE
   // the key is ignored, their stock never moves and the parcel shows as STD.
@@ -545,6 +546,7 @@ function ConnectModal({ providerId, providerName, existingAccount, onClose }: Co
           body.settings = {
             ...((existingAccount?.settings as object) || {}),
             ameexProductKey,
+            ameexAllowTry,
             ameexFulfillmentMode: ameexFulfillmentMode === "stock" ? "stock" : "simple",
           };
         } else if (isExpressCoursier) {
@@ -620,6 +622,7 @@ function ConnectModal({ providerId, providerName, existingAccount, onClose }: Co
           payload.storeName       = resolvedStoreName;
           payload.settings        = {
             ameexProductKey,
+            ameexAllowTry,
             ameexFulfillmentMode: ameexFulfillmentMode === "stock" ? "stock" : "simple",
           };
         } else if (isExpressCoursier) {
@@ -1171,6 +1174,14 @@ function ConnectModal({ providerId, providerName, existingAccount, onClose }: Co
                   </label>
                 </div>
 
+                <div className="space-y-1.5 mt-3">
+                  <Label htmlFor="ameex_allow_try_1" className="font-semibold text-sm">Autoriser l’essayage du produit par le client</Label>
+                  <select id="ameex_allow_try_1" data-testid="select-ameex-allow-try" value={ameexAllowTry ? "yes" : "no"} onChange={e => setAmeexAllowTry(e.target.value === "yes")} className="h-10 w-full text-sm rounded-md border border-input bg-background px-3">
+                    <option value="yes">Oui — essayage autorisé</option>
+                    <option value="no">Non — essayage non autorisé</option>
+                  </select>
+                  <p className="text-[11px] text-muted-foreground">Appliqué aux prochaines expéditions avec ce compte Ameex. L’ouverture du colis reste un réglage distinct.</p>
+                </div>
                 {/* Ameex stock-managed: id vs ref key for products[i][X] */}
                 {ameexFulfillmentMode === "stock" && (
                 <div className="space-y-1.5 mt-3">
@@ -2024,6 +2035,14 @@ function ConnectModal({ providerId, providerName, existingAccount, onClose }: Co
                 </label>
               </div>
 
+                <div className="space-y-1.5 mt-3">
+                  <Label htmlFor="ameex_allow_try_2" className="font-semibold text-sm">Autoriser l’essayage du produit par le client</Label>
+                  <select id="ameex_allow_try_2" data-testid="select-ameex-allow-try" value={ameexAllowTry ? "yes" : "no"} onChange={e => setAmeexAllowTry(e.target.value === "yes")} className="h-10 w-full text-sm rounded-md border border-input bg-background px-3">
+                    <option value="yes">Oui — essayage autorisé</option>
+                    <option value="no">Non — essayage non autorisé</option>
+                  </select>
+                  <p className="text-[11px] text-muted-foreground">Appliqué aux prochaines expéditions avec ce compte Ameex. L’ouverture du colis reste un réglage distinct.</p>
+                </div>
               {/* Ameex stock-managed: id vs ref key for products[i][X] */}
               {ameexFulfillmentMode === "stock" && (
               <div className="space-y-1.5">
