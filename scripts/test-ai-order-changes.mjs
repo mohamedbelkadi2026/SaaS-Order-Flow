@@ -264,3 +264,12 @@ test('new details resume an unchanged expired draft with a fresh review, but exp
  await f.pg.exec("UPDATE ai_conversations SET order_change_state=jsonb_set(order_change_state,'{deliveryReview,createdAt}','0')");
  r=await f.say('تأكيد الطلب');assert.equal(r.attention,true);assert.equal((await f.pg.query('SELECT status FROM orders')).rows[0].status,'nouveau');
  }finally{await f.pg.close();}});
+
+test('a name collected by the conversational handler is reused by the pending delivery draft',async()=>{const f=await fixture();try{
+ await f.pg.exec("UPDATE orders SET customer_name='Client WhatsApp',customer_city='',customer_address='',source='whatsapp';UPDATE ai_conversations SET customer_name='Client WhatsApp',collected_city=NULL,collected_address=NULL");
+ await f.say('الهاتف: 0677889933');assert.equal(await f.say('خالد'),null);
+ await f.pg.exec("UPDATE ai_conversations SET collected_name='خالد'");
+ const r=await f.say('agadir');assert.match(r.reply,/العنوان/);assert.doesNotMatch(r.reply,/الاسم/);
+ const draft=(await f.pg.query('SELECT order_change_state FROM ai_conversations')).rows[0].order_change_state.deliveryReview;
+ assert.equal(draft.fields.name,'خالد');
+ }finally{await f.pg.close();}});

@@ -149,6 +149,11 @@ export async function handleOrderChange(database: any, storeId: number, conversa
       const knownName=conv.collectedName || order.customerName || conv.customerName || null;
       const fields:Delivery={name:knownName && !/^(?:Client WhatsApp|Client|WhatsApp|زبون)$/i.test(knownName)?knownName:null,phone:conv.collectedPhone || (order.source!=='whatsapp'?order.customerPhone:null) || null,city:order.customerCity || conv.collectedCity || null,address:state.addressCheck?null:order.customerAddress || conv.collectedAddress || null,...existing?.fields,...details};
       if(fields.name && /^(?:Client WhatsApp|Client|WhatsApp|زبون)$/i.test(fields.name))fields.name=null;
+      // The ordinary conversational extractor can collect a name/phone while
+      // this review is paused for a product question. Do not shadow those new
+      // verified values with an older draft's empty fields.
+      fields.name ||= conv.collectedName || null;
+      fields.phone ||= conv.collectedPhone || null;
       if(city && cityKey(city)!==cityKey(fields.city || '')){fields.city=city;fields.address=details.address || null;}
       const cityValues=fields.city&&resolveCity?await resolveCity(fields.city):null;
       if(fields.city&&resolveCity&&!cityValues)return review('ما قدرناش نطابقو المدينة مع لائحة شركة التوصيل. غادي يراجعها الفريق قبل التأكيد.');
