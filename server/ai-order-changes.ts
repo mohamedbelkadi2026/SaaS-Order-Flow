@@ -136,14 +136,19 @@ export async function handleOrderChange(database: any, storeId: number, conversa
     const naturalCity=!!city && (!order.customerCity || /(?:انا|أنا|توصل|livr)/i.test(normalize(message)));
     if(quantity===null && !state.pending && (state.deliveryReview || naturalCity || state.addressCheck || Object.keys(details).length>0)){
       if(!editable(order))return review('هاد الطلب خرج من مرحلة التعديل. غادي يراجع الفريق المعلومات مع شركة التوصيل.');
-      const existing=state.deliveryReview;
-      if(existing && (Date.now()-existing.createdAt>30*60*1000 || existing.snapshot!==snapshot(order,items,product))){
+      let existing=state.deliveryReview;
+      const expired=existing && Date.now()-existing.createdAt>30*60*1000;
+      if(existing && (existing.snapshot!==snapshot(order,items,product) || (expired && explicitConfirmation(message)))){
         await tx.update(aiConversations).set({orderChangeState:{...state,deliveryReview:undefined},needsAttention:1}).where(eq(aiConversations.id,conv.id));
         return {reply:'معلومات الطلب تبدلات أو فات وقت المراجعة. خاصنا نراجعو المعلومات من جديد مع الفريق قبل التأكيد.',attention:true};
       }
+      // A new customer detail can resume an unchanged draft after a pause;
+      // it produces a fresh summary, never applies an expired approval.
+      if(existing && expired)existing={...existing,createdAt:Date.now()};
       if(no(message)){await tx.update(aiConversations).set({orderChangeState:{...state,deliveryReview:undefined}}).where(eq(aiConversations.id,conv.id));return {reply:'واخا، ما طبقنا حتى تغيير على المعلومات المسجلة.'};}
       const knownName=conv.collectedName || order.customerName || conv.customerName || null;
       const fields:Delivery={name:knownName && !/^(?:Client WhatsApp|Client|WhatsApp|زبون)$/i.test(knownName)?knownName:null,phone:conv.collectedPhone || (order.source!=='whatsapp'?order.customerPhone:null) || null,city:order.customerCity || conv.collectedCity || null,address:state.addressCheck?null:order.customerAddress || conv.collectedAddress || null,...existing?.fields,...details};
+      if(fields.name && /^(?:Client WhatsApp|Client|WhatsApp|زبون)$/i.test(fields.name))fields.name=null;
       if(city && cityKey(city)!==cityKey(fields.city || '')){fields.city=city;fields.address=details.address || null;}
       const cityValues=fields.city&&resolveCity?await resolveCity(fields.city):null;
       if(fields.city&&resolveCity&&!cityValues)return review('ما قدرناش نطابقو المدينة مع لائحة شركة التوصيل. غادي يراجعها الفريق قبل التأكيد.');

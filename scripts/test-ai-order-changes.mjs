@@ -257,3 +257,10 @@ test('pending delivery review accepts Agadir in Latin and Arabic without looping
  const draft=(await f.pg.query('SELECT order_change_state FROM ai_conversations')).rows[0].order_change_state.deliveryReview;
  assert.equal(draft.fields.city,'Agadir');assert.equal((await f.pg.query('SELECT customer_city FROM orders')).rows[0].customer_city,'');
  }finally{await f.pg.close();}}});
+
+test('new details resume an unchanged expired draft with a fresh review, but expired approval cannot confirm',async()=>{const f=await fixture();try{
+ await f.say('انا فكازا');await f.pg.exec("UPDATE ai_conversations SET order_change_state=jsonb_set(order_change_state,'{deliveryReview,createdAt}','0')");
+ let r=await f.say('حي المسيرة');assert.match(r.reply,/الملخص/);assert.equal((await f.pg.query('SELECT customer_city FROM orders')).rows[0].customer_city,'Agadir');
+ await f.pg.exec("UPDATE ai_conversations SET order_change_state=jsonb_set(order_change_state,'{deliveryReview,createdAt}','0')");
+ r=await f.say('تأكيد الطلب');assert.equal(r.attention,true);assert.equal((await f.pg.query('SELECT status FROM orders')).rows[0].status,'nouveau');
+ }finally{await f.pg.close();}});
