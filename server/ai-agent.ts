@@ -4,7 +4,7 @@ import {getAiCityContext,matchAiCarrierCity,resolveAiCityValues} from './ai-deli
 import {matchSalesEntryProduct,salesOrderFollowUp} from './whatsapp-sales-entry';
 import {sendMetaVoiceReply} from './meta-voice-reply';
 import { handleOrderChange, orderOfferContext } from "./ai-order-changes";
-import {mediaRequest,explicitConfirmation,explicitProductSwitch,validatedDeliveryInfo,unverifiedConfirmationClaim} from './ai-order-guards';
+import {mediaRequest,requestsVoiceReply,explicitConfirmation,explicitProductSwitch,validatedDeliveryInfo,unverifiedConfirmationClaim} from './ai-order-guards';
 import {WASELEX_CITIES_SEED} from './seed-data/waselex-cities';
 import { aiSourceMatches, aiProductsMatch } from "@shared/ai-order-scope";
 import OpenAI from "openai";
@@ -474,6 +474,7 @@ const MOROCCAN_CITIES = [
 ];
 
 function detectIntent(msg: string): "confirm" | "cancel" | "image" | "video" | "audio" | "catalog" | null {
+  if (requestsVoiceReply(msg)) return null;
   const lower = msg.toLowerCase().trim();
   const media=mediaRequest(msg);if(media)return media;
 
@@ -548,17 +549,13 @@ function isRealCustomerName(name: string | null | undefined): boolean {
   return !placeholders.includes(trimmed.toLowerCase());
 }
 
-/** Builds a structured, line-by-line request for whichever fields are
- * missing — easier for the customer to fill in clearly, and easier to
- * parse reliably than a free-flowing sentence asking for several things
- * at once. */
+/** Ask for the next missing field without repeating a full form. */
 function buildMissingInfoMessage(missing: { name: boolean; phone: boolean; city: boolean; address: boolean }): string {
-  const lines: string[] = [];
-  if (missing.name) lines.push("الاسم الكامل: ");
-  if (missing.phone) lines.push("رقم الهاتف: ");
-  if (missing.city) lines.push("المدينة: ");
-  if (missing.address) lines.push("العنوان بالتفصيل (الحي/الشارع): ");
-  return `قبل نأكدو الطلب، عطيني المعلومات هادي، كل واحدة فسطر:\n\n${lines.join("\n")}\n\n🙏`;
+  if (missing.city) return 'فاش من مدينة بغيتي توصلك الطلبية؟';
+  if (missing.name) return 'بشنو من سمية نسجلو الطلب ديالك؟';
+  if (missing.address) return 'عطيني العنوان ديالك: الحي والزنقة ورقم الدار إلا كان.';
+  if (missing.phone) return 'شنو النمرة اللي يقدر يتاصل بيك فيها الموزع؟';
+  return 'واش نأكدو ليك الطلب بهاد المعلومات؟';
 }
 
 /* ── JSON decision parser (robust, never throws) ────────────── */
@@ -590,7 +587,7 @@ function parseAIDecision(raw: string): AIDecision {
 }
 
 /* ── WhatsApp message queue (per-store rate limiter) ─────────── */
-const VOICE_DARIJA_STYLE = `VOICE REPLY STYLE — this turn came from a Moroccan customer's voice note:
+const VOICE_DARIJA_STYLE = `VOICE REPLY STYLE — the customer sent a voice note or explicitly asked to hear the answer:
 - Answer the actual question directly, in everyday Moroccan Darija, as a short WhatsApp voice note. Do not introduce or repeat a transcription.
 - Use Moroccan wording: شنو، واش، دابا، ديالك، بغيت، نقدر، غادي، ما كاينش. Avoid MSA wording such as ماذا، هل، الآن، سوف، أستطيع، يرجى، شكراً لتواصلكم.
 - Keep the reply warm and brief, with natural spoken phrasing; no headings, lists, emojis, scripted introductions or reading-out-loud framing.
@@ -883,10 +880,11 @@ function buildStepPrompt(
   const productLabel = (_orderVariant && _orderVariant !== 'Default Title' && _orderVariant !== 'null')
     ? `${_baseProductLabel} - ${_orderVariant}`
     : _baseProductLabel;
-  const city = conv.collectedCity ?? ctx?.customerCity ?? null;
-  const streetAddress = conv.collectedAddress ?? ctx?.customerAddress ?? null;
-  const deliveryPhone = conv.collectedPhone ?? (ctx?.orderSource !== "whatsapp" ? ctx?.customerPhone : null) ?? null;
-  const customerName = conv.collectedName ?? conv.customerName ?? null;
+  const draft = (conv.orderChangeState as any)?.deliveryReview?.fields;
+  const city = draft?.city ?? conv.collectedCity ?? ctx?.customerCity ?? null;
+  const streetAddress = draft?.address ?? conv.collectedAddress ?? ctx?.customerAddress ?? null;
+  const deliveryPhone = draft?.phone ?? conv.collectedPhone ?? (ctx?.orderSource !== "whatsapp" ? ctx?.customerPhone : null) ?? null;
+  const customerName = draft?.name ?? conv.collectedName ?? conv.customerName ?? null;
   const variant = conv.collectedVariant ?? ctx?.productVariant ?? null;
   const gender = detectGender(customerName ?? "");
   const address = getGenderAddress(gender);
@@ -896,7 +894,7 @@ function buildStepPrompt(
         ? " (IMPORTANT: Stock is ZERO — do not promise delivery, say team will confirm availability)"
         : ctx!.stockQty! <= 5
           ? ` (Verified available quantity for this exact item: ${ctx!.stockQty}. Do not create artificial urgency.)`
-          : "")
+          : ` (Verified available quantity for this exact item: ${ctx!.stockQty}. Answer availability directly; do not invent extra quality or delivery promises.)`)
     : (ctx?.productName
         ? " (WARNING: this product name is not linked to a verified catalog entry — real-time stock is unknown. Discuss it ONLY as this specific customer's own order item. NEVER offer or recommend it to answer a general \"what do you have\" question, since we cannot confirm it's actually sellable.)"
         : "");
@@ -911,7 +909,7 @@ function buildStepPrompt(
 
   const genderNote = `Use neutral professional Darija. Never use سيدي, لالة, or تبارك الله عليك.`;
 
-  const base = `You are "أمين", a patient and helpful human customer service agent at "${storeName}" (Moroccan e-commerce store). You are a trusted Moroccan salesperson — never pushy, always supportive.
+  const base = `You are "أمين", a patient and helpful automated customer service assistant at "${storeName}" (Moroccan e-commerce store). You are a trusted Moroccan salesperson — never pushy, always supportive.
 
 GENDER RULE (MANDATORY):
 - Customer name: "${customerName ?? "UNKNOWN — not provided yet"}" → ${genderNote}
@@ -919,19 +917,20 @@ GENDER RULE (MANDATORY):
 
 LANGUAGE & STYLE:
 - Write ONLY in natural Moroccan Darija (not MSA, not French, not Arabizi)
+- Use everyday Moroccan phrasing: «آه، كاين»، «شنو بغيتي تعرف؟»، «فاش من مدينة؟»، «النمرة»، «غادي». Avoid «عفواً»، «بالطبع»، «يرجى»، «سوف»، «نحتاج إلى». Do not repeat greetings or read back the customer’s message.
 - Keep replies SHORT: 1-2 lines maximum — never long paragraphs
-- Never reveal you are an AI or robot
+- If asked about your identity, honestly say you are the store’s automated assistant.
 - Be warm, friendly, use emojis naturally 😊
-- Shipping is ALWAYS FREE — never say otherwise
-- When hesitant: emphasize "قلب عاد خلص" (inspect before paying), free returns, and premium quality
+- Delivery fees, opening/trying the parcel, returns and warranties must come from verified merchant information. If unknown, say you will check; never invent a promise.
+- When hesitant, explain only the real product benefits from the knowledge base. Do not invent guarantees or quality claims.
 
 PATIENCE MODE — NO-STOP RULE:
-- ANSWER EVERY question about the product FIRST, then gently ask for city/confirmation
+- ANSWER the actual product/support question FIRST from the verified knowledge. Do not automatically append a request for order details. Collect one missing field at a time when the customer wants to order; reuse what they already supplied.
 - If the customer says "لا" followed by a question, they are STILL INTERESTED — keep helping
 - If the customer asks 10 questions, answer all 10 warmly — never get frustrated or give up
 - Do NOT push for confirmation after every reply — build trust naturally
 - ONLY set is_cancelled=true if customer says explicitly: "بلاش" / "ما بقيتش" / "ما بغيتش" / "بغيت نلغي"
-- If undecided, always end with: "واش عندك أي سؤال آخر ${address.formal}؟ كنا هنا دايما 🙏"
+- Do not append the same closing phrase or order-information question after every answer.
 - Your goal is to CLOSE THE SALE by being helpful, not by rushing
 
 HUMAN REQUEST RULE:
@@ -1018,7 +1017,8 @@ ${isShipped
 
 CURRENT TASK — Step 1/3: Get the customer's delivery city.
 - Check ORDER DETAILS first. If city is already known, do not ask for it again; ask only for another missing field or offer the existing summary.
-- If they gave a city: warmly acknowledge it then naturally move toward size/variant
+- Answer the current question first. Only ask for a missing delivery detail once the customer wants to order. A product availability/price question is not consent to order.
+- If they gave a city, acknowledge it without asking for it again. Never demand a form or all fields at once.
 - If they asked about price: give only the verified total and ask only for information still missing.
 - If they asked about quality/material: use the product knowledge above and reassure them confidently
 - NEVER ask for city AND size in the same message`;
@@ -1029,7 +1029,7 @@ CURRENT TASK — Step 1/3: Get the customer's delivery city.
 
 CURRENT TASK — Step 2/3: Confirm size, color, or variant.
 ${city ? `City confirmed: ${city}.` : ""}
-- Ask naturally about size/color for "${productLabel}"
+- Answer the current question first. Ask about size/color only when the product actually has variants and the customer wants to order.
 - If product has no variants (e.g. it's a one-size item): skip this and summarize the order
 - If they hesitate or ask questions: use the product knowledge to reassure, then ask again
 - Keep it very brief and warm`;
@@ -1289,6 +1289,21 @@ async function triggerRecoveryMessageInner(
 /* ════════════════════════════════════════════════════════════════
    HANDLE INCOMING — Step-based AI conversation engine
 ════════════════════════════════════════════════════════════════ */
+async function answerProductEnquiry(storeId:number,orderId:number,conv:AiConversation,message:string,voiceReply:boolean):Promise<string> {
+  const ctx=await getOrderContext(orderId),settings=await storage.getAiSettings(storeId);
+  const prompt=buildStepPrompt(1,ctx,await getStoreName(storeId),conv,settings?.systemPrompt);
+  const {client,model}=await resolveAIClient(storeId);
+  const completion=await client.chat.completions.create({model,temperature:0.3,max_tokens:400,messages:[
+    {role:'system',content:`${prompt}
+FIRST PRODUCT ENQUIRY: Answer what the customer actually asked using only verified product facts. For "واش كاين؟", say it is available only if verified stock is positive; if zero say unavailable, if unknown say you need to check. A question about availability is NOT an order confirmation. Do not ask for name, phone, city or address yet unless the customer actually wants to place an order. Do not send or announce media unless requested. No order has been confirmed. Give one short natural Darija answer; do not output a transcript or read back the customer’s words.
+${voiceReply ? VOICE_DARIJA_STYLE : ''}`},
+    {role:'user',content:message},
+  ]});
+  const reply=parseAIDecision(completion.choices[0]?.message?.content?.trim() || '').reply;
+  if(!reply)throw new Error('Empty product enquiry response');
+  return unverifiedConfirmationClaim(reply)?'الطلب باقي ما تأكدش. شنو بغيتي تعرف على هاد المنتج؟':reply;
+}
+
 export async function handleIncomingMessage(
   storeId: number,
   customerPhone: string,
@@ -1296,6 +1311,7 @@ export async function handleIncomingMessage(
   voiceReply = false,
   adProductHint = "",
 ): Promise<void> {
+  voiceReply = voiceReply || requestsVoiceReply(customerMessage);
   const queueReply = (store:number, phone:string, text:string) => queueWhatsApp(store,phone,text,voiceReply);
   // ── ALWAYS log + show incoming messages in Live Chat, regardless of AI key ──
   // The AI key check only blocks the AI reply, NOT the message visibility.
@@ -1442,37 +1458,20 @@ export async function handleIncomingMessage(
         if (!newConv) return;
         conv = newConv;
 
+        if (!mediaRequest(customerMessage) || requestsVoiceReply(customerMessage)) {
+        // The first inbound product question is a conversation, not a broadcast
+        // of every configured attachment followed by an order-information form.
         await storage.createAiLog({ storeId, orderId: newOrder.id, customerPhone, role: "user", message: customerMessage });
-
-        // Send the dedicated WhatsApp content for this product before the
-        // normal conversation flow continues below (asking city/address).
-        const coldLeadImages = (matchedProduct.whatsappImageUrls as string[]) || [];
-        const coldLeadAudios = (matchedProduct.whatsappAudioUrls as string[]) || [];
-        const coldLeadVideos = (matchedProduct.whatsappVideoUrls as string[]) || [];
-        for (const url of coldLeadImages) {
-          await sendWhatsAppImage(customerPhone, url, matchedProduct.whatsappDescription || matchedProduct.name, storeId).catch(() => {});
-        }
-        const priceDh = (matchedProduct.whatsappPrice ?? matchedProduct.sellingPrice ?? 0) / 100;
-        const priceLine = priceDh > 0 ? `💰 الثمن: ${priceDh} درهم` : "";
-        const descWithPrice = [matchedProduct.whatsappDescription, priceLine].filter(Boolean).join("\n\n");
-        if (descWithPrice) {
-          await queueReply(storeId, customerPhone, descWithPrice);
-          await storage.createAiLog({ storeId, orderId: newOrder.id, customerPhone, role: "assistant", message: descWithPrice });
-        }
-        for (const url of coldLeadAudios) {
-          await sendWhatsAppFile(customerPhone, url, "audio.opus", "", storeId).catch(() => {});
-        }
-        for (const url of coldLeadVideos) {
-          await sendWhatsAppFile(customerPhone, url, "video.mp4", "", storeId).catch(() => {});
-        }
-
-        const introMsg = "واش بغيتي نأكدو ليك الطلب؟ عطيني المعلومات ديالك بهاد الترتيب، كل واحدة فسطر:\n\nالاسم الكامل: \nرقم الهاتف: \nالمدينة: \nالعنوان بالتفصيل (الحي/الشارع): \n\n🙏";
+        const introMsg = await answerProductEnquiry(storeId, newOrder.id, newConv, customerMessage, voiceReply);
         await queueReply(storeId, customerPhone, introMsg);
         await storage.createAiLog({ storeId, orderId: newOrder.id, customerPhone, role: "assistant", message: introMsg });
         await storage.updateAiConversationLastMessage(newConv.id, introMsg);
         broadcastToStore(storeId, "message", { conversationId: newConv.id, role: "assistant", content: introMsg, ts: Date.now() });
-        console.log(`[AI] Cold lead → order #${newOrder.id} created, conv #${newConv.id} started for ${customerPhone}`);
         return;
+        }
+        // Explicit photo/video/product-recording requests continue through the
+        // existing media handler below, with the newly qualified order context.
+
       }
     }
 
@@ -1515,7 +1514,7 @@ export async function handleIncomingMessage(
       return;
     }
 
-    if (conv.orderId && !mediaRequest(customerMessage) && !FRIEND_ORDER_KEYWORDS.some(kw => customerMessage.includes(kw))) {
+    if (conv.orderId && !requestsVoiceReply(customerMessage) && !mediaRequest(customerMessage) && !FRIEND_ORDER_KEYWORDS.some(kw => customerMessage.includes(kw))) {
       const recent = await storage.getAiLogs(storeId, conv.orderId);
       const lastQuestion = recent.filter(l => l.role === 'assistant' && !/^\[(IMAGE|VIDEO|AUDIO)\]/.test(l.message || '')).at(-1)?.message || '';
       const change = await handleOrderChange(db, storeId, conv.id, customerMessage,
