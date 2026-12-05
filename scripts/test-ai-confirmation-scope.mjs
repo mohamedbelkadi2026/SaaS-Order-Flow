@@ -11,6 +11,7 @@ import { PGlite } from '@electric-sql/pglite';
 const read = p => readFile(new URL('../' + p, import.meta.url), 'utf8');
 const strip = s => stripTypeScriptTypes(s, { mode: 'transform' });
 const asModule = s => import('data:text/javascript;base64,' + Buffer.from(strip(s)).toString('base64'));
+const {requestsVoiceReply}=await asModule(await read('server/ai-order-guards.ts'));
 const { aiSourceMatches, aiProductsMatch } = await asModule(await read('shared/ai-order-scope.ts'));
 const orders = pgTable('orders', { id: serial('id').primaryKey(), storeId: integer('store_id'), status: text('status'), source: text('source'), customerPhone: text('customer_phone'), customerName: text('customer_name'), magasinId:integer('magasin_id') });
 const products = pgTable('products', { id: serial('id').primaryKey(), storeId: integer('store_id') });
@@ -195,7 +196,7 @@ test('excluded incoming replies stay visible in Live Chat and cannot confirm thr
     const row=await t.add();const conv={id:50,storeId:91,orderId:row.id,isManual:0};
     t.storage.getActiveAiConversationByPhone=async()=>conv;
     let keyChecks=0;
-    const handler=vm.runInNewContext(strip(incomingSource.replace('export ','')+'\nhandleIncomingMessage'), {...t.ctx, storeCanAutoConfirm:async()=>{keyChecks++;return false}});
+    const handler=vm.runInNewContext(strip(incomingSource.replace('export ','')+'\nhandleIncomingMessage'), {...t.ctx, requestsVoiceReply, storeCanAutoConfirm:async()=>{keyChecks++;return false}});
     for(const setting of [{enabled:0},{enabled:1,scopeMode:'whatsapp_only'},{scopeMode:'all_sources',enabledProductIds:[11]}]) {
       await t.setting(setting);await handler(91,row.customerPhone,'واخا');
     }

@@ -9,7 +9,7 @@ import {eq,and,sql} from 'drizzle-orm';
 import {PGlite} from '@electric-sql/pglite';
 const read=p=>readFile(new URL('../'+p,import.meta.url),'utf8');
 const strip=s=>stripTypeScriptTypes(s,{mode:'transform'}).replace(/^import .*;\n/gm,'').replaceAll('export ','');
-const guards=vm.runInNewContext(strip(await read('server/ai-order-guards.ts'))+';({explicitConfirmation,mediaRequest})');
+const guards=vm.runInNewContext(strip(await read('server/ai-order-guards.ts'))+';({explicitConfirmation,mediaRequest,requestsVoiceReply})');
 const products=pgTable('products',{id:integer('id'),storeId:integer('store_id'),stock:integer('stock'),archivedAt:timestamp('archived_at'),description:text('description'),descriptionDarija:text('description_darija'),whatsappDescription:text('whatsapp_description'),sellingPrice:integer('selling_price'),whatsappPrice:integer('whatsapp_price')});
 const productVariants=pgTable('product_variants',{id:integer('id'),productId:integer('product_id'),storeId:integer('store_id'),name:text('name'),sku:text('sku'),stock:integer('stock')});
 const orders=pgTable('orders',{id:integer('id'),storeId:integer('store_id'),customerName:text('customer_name'),customerPhone:text('customer_phone'),customerCity:text('customer_city'),customerAddress:text('customer_address'),status:text('status'),trackNumber:text('track_number'),source:text('source'),totalPrice:integer('total_price'),rawQuantity:integer('raw_quantity'),updatedAt:timestamp('updated_at'),waselexCityId:integer('waselex_city_id'),nearyaRegionId:text('nearya_region_id')});
@@ -49,7 +49,7 @@ ALTER TABLE orders ADD COLUMN customer_phone text DEFAULT '+212601687137';
 ALTER TABLE ai_conversations ADD COLUMN customer_name text DEFAULT 'khalid';
 ALTER TABLE ai_conversations ADD COLUMN collected_name text;
 ALTER TABLE ai_conversations ADD COLUMN collected_phone text;
-`);await pg.exec(await read('migrations/2026_11_04_ai_order_changes.sql'));return{pg,db:drizzle(pg),lastReply:'',async say(m,last){const result=await api.handleOrderChange(this.db,37,1,m,cities,last ?? this.lastReply);if(result)this.lastReply=result.reply;return result;}};}
+`);await pg.exec(await read('migrations/2026_11_04_ai_order_changes.sql'));return{pg,db:drizzle(pg),lastReply:'',async say(m,last){const result=await api.handleOrderChange(this.db,37,1,m,cities,last ?? this.lastReply,this.resolveCity);if(result)this.lastReply=result.reply;return result;}};}
 test('city proposal requires consent; persists city, clears stale address/carrier IDs and audits atomically',async()=>{const f=await fixture();try{
  const proposal=await f.say('صيفطها لتارودانت ماشي أكادير');assert.match(proposal.reply,/Agadir/);
  assert.equal((await f.pg.query('SELECT customer_city FROM orders')).rows[0].customer_city,'Agadir');
@@ -238,3 +238,22 @@ test('carrier resolver canonicalizes a consented city with its ID, while unavail
  assert.equal((await blocked.pg.query('SELECT count(*)::int AS n FROM ai_order_change_audit')).rows[0].n,0);
  }finally{await blocked.pg.close();}
 });
+
+test('WhatsApp delivery collection accepts a bare city after mixed name/phone and does not swallow product questions',async()=>{const f=await fixture();try{
+ await f.pg.exec("UPDATE orders SET customer_name='Client WhatsApp',customer_city='',customer_address='',source='whatsapp';UPDATE ai_conversations SET customer_name='Client WhatsApp',collected_city=NULL,collected_address=NULL");
+ let r=await f.say('خالد 0677889933 agadir');assert.match(r.reply,/العنوان/);
+ let draft=(await f.pg.query('SELECT order_change_state FROM ai_conversations')).rows[0].order_change_state.deliveryReview;
+ assert.equal(draft.fields.name,'خالد');assert.equal(draft.fields.phone,'212677889933');assert.equal(draft.fields.city,'Agadir');
+ assert.equal(await f.say('واش كاينة عندكم؟'),null,'answer the question through the model without losing the draft');
+ r=await f.say('حي المسيرة');assert.match(r.reply,/الملخص/);assert.match(r.reply,/Agadir/);
+ assert.equal((await f.pg.query('SELECT status FROM orders')).rows[0].status,'nouveau');
+ }finally{await f.pg.close();}});
+
+test('pending delivery review accepts Agadir in Latin and Arabic without looping or changing carrier settings',async()=>{for(const city of ['agadir','اكادير','أكادير','راه قلت ليك اصحبي اكادير']){const f=await fixture();try{
+ f.resolveCity=async raw=>({customerCity:'Agadir'});
+ await f.pg.exec("UPDATE orders SET customer_city='',customer_address='',source='whatsapp';UPDATE ai_conversations SET collected_city=NULL,collected_address=NULL");
+ await f.say('خالد 0677889933');
+ const r=await f.say(city);assert.match(r.reply,/Agadir/,city);assert.doesNotMatch(r.reply,/عطيني مدينة/,city);
+ const draft=(await f.pg.query('SELECT order_change_state FROM ai_conversations')).rows[0].order_change_state.deliveryReview;
+ assert.equal(draft.fields.city,'Agadir');assert.equal((await f.pg.query('SELECT customer_city FROM orders')).rows[0].customer_city,'');
+ }finally{await f.pg.close();}}});

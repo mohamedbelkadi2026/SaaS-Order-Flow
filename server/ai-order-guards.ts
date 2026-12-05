@@ -1,8 +1,15 @@
 const norm=(s:string)=>s.normalize('NFKD').replace(/[\u0300-\u036f\u064b-\u065f]/g,'').toLowerCase().replace(new RegExp("[^\\p{L}\\p{N}]+","gu"),' ').trim();
+/** Reply format is not a request for a prerecorded product attachment. */
+export function requestsVoiceReply(message:string):boolean {
+ const s=norm(message);
+ if(/(?:ما|مات|بلا|لا)\s*(?:تجاوب|ترد|جاوب|رد).*?(?:صوت|اوديو|فوكال)/.test(s) || /(?:بلا صوت|no audio|pas de vocal)/i.test(s))return false;
+ return /(?:جاوب|جواب|جوب|رد|هضر|دوي|تجاوب|ترد|repond|répond|answer|reply|jawb|jawab|r[dé]pond).{0,45}(?:اوديو|audio|vocal|voice|صوت|فوكال)/i.test(s)
+  || /(?:ما كن?عرفش نقرا|ماكنعرفش نقرا|ما كنعرفش نقرا|مك?نعرفش نقرا|لا اعرف القراءة)/.test(s);
+}
 export function mediaRequest(message:string):'image'|'video'|'audio'|null {
  const s=norm(message);
  if(new RegExp("(?:^| )(?:video|videos|فيديو|الفيديو)(?: |$)","u").test(s))return 'video';
- if(new RegExp("(?:^| )(?:audio|vocal|vocale|voice|sawt|sout|صوت|الصوت|صوتية|اوديو)(?: |$)","u").test(s))return 'audio';
+ if(new RegExp("(?:^| )(?:audio|vocal|vocale|voice|sawt|sout|صوت|الصوت|صوتي|صوتية|فوكال|اوديو)(?: |$)","u").test(s))return 'audio';
  if(new RegExp("(?:^| )(?:tswira|tswra|taswira|swira|tsawer|tsawr|soura|photo|photos|pic|pics|pictures|image|images|صور|الصور|صورة|الصورة|تصويرة|التصويرة|تصاور)(?: |$)","u").test(s))return 'image';
  return null;
 }
