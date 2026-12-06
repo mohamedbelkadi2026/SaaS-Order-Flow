@@ -248,3 +248,7 @@ test('real inbound shipped upsell logs and broadcasts the committed new order an
  assert.equal(logs.at(-1).orderId,created.id);assert.match(logs.at(-1).message,/تسجل طلب جديد/);
  assert.ok(events.some(e=>e[1]==='ORDER_STATUS_UPDATED'&&e[2].orderId===created.id));assert.ok(events.some(e=>e[1]==='ORDER_STATUS_UPDATED'&&e[2].orderId===100));
  }finally{await f.pg.close();}});
+
+test('an ad referral identifies the second product even when a returning customer only sends salam',async()=>{const f=await fixture();try{
+ const r=await f.upsell.handleAiUpsell(37,10,'سلام','',f.settings,async()=>null,'عرض الشاحن');assert.equal(r.product.id,2);assert.equal(r.applied,undefined);assert.equal((await f.pg.query('SELECT count(*) AS n FROM order_items')).rows[0].n,1);
+ }finally{await f.pg.close();}});

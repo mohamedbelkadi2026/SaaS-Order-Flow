@@ -1536,12 +1536,16 @@ export async function handleIncomingMessage(
       const logs=await storage.getAiLogs(storeId,conv.orderId);
       const lastQuestion=logs.filter(l=>l.role==='assistant').at(-1)?.message || '';
       const extra=await handleAiUpsell(storeId,conv.id,customerMessage,lastQuestion,replySettings,
-        (message,names,current)=>detectProductMentionAI(message,names,current,storeId));
+        (message,names,current)=>detectProductMentionAI(message,names,current,storeId),adProductHint);
       if(extra){
         const previousOrderId=conv.orderId;
         if(extra.appliedOrderId)conv.orderId=extra.appliedOrderId;
         if(extra.appliedConversationId)conv.id=extra.appliedConversationId;
         let reply=extra.reply;
+        if(!reply && extra.product){
+          const presented=await sendProductWelcomeMedia(storeId,conv.id,extra.product.id).catch(err=>{console.error(`[AI] Product presentation failed: ${err.message}`);return false;});
+          if(presented && extra.media)return;
+        }
         if(!reply && extra.media && extra.product){
           const p=extra.product;
           const urls=extra.media==='image'?(p.whatsapp_image_urls?.length?p.whatsapp_image_urls:[p.whatsapp_image_url || p.image_url].filter(Boolean)):extra.media==='video'?(p.whatsapp_video_urls?.length?p.whatsapp_video_urls:[p.whatsapp_video_url].filter(Boolean)):(p.whatsapp_audio_urls?.length?p.whatsapp_audio_urls:[p.whatsapp_audio_url].filter(Boolean));

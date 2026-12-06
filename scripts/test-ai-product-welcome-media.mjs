@@ -52,3 +52,9 @@ test('empty configurations send nothing and only actual configured files are sen
  await f.pg.exec("UPDATE products SET whatsapp_image_urls='[]',whatsapp_video_urls='[]',whatsapp_audio_urls='[]' WHERE id=1");assert.equal(await f.api(37,10),false);assert.equal(f.sent.length,0);
  await f.pg.exec("UPDATE products SET image_url='FALLBACK_IMAGE' WHERE id=1");assert.equal(await f.api(37,10),true);assert.equal(f.sent.length,1);assert.equal(f.sent[0].args[1],'FALLBACK_IMAGE');
  }finally{await f.pg.close();}});
+
+test('returning customers can see the newly qualified ad product without changing their confirmed order',async()=>{const f=await fixture();try{
+ await f.pg.exec("INSERT INTO products VALUES(3,37,'منتج ثاني',NULL,'[\"SECOND_IMAGE\"]','[]','[]',NULL);UPDATE ai_settings SET enabled_product_ids='[1,3]';UPDATE orders SET status='confirme'");
+ assert.equal(await f.api(37,10),false);assert.equal(await f.api(37,10,3),true);assert.equal(f.sent.length,1);assert.equal(f.sent[0].args[1],'SECOND_IMAGE');assert.equal(await f.api(37,10,3),false);
+ assert.equal(await f.api(37,10,2),false);assert.equal((await f.pg.query('SELECT product_id FROM order_items')).rows[0].product_id,1);
+ }finally{await f.pg.close();}});

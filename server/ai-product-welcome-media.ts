@@ -10,16 +10,16 @@ import {aiProductsMatch,aiSourceMatches} from '@shared/ai-order-scope';
 /** Send the authorized product's presentation once per qualified WhatsApp
  * conversation. Persistent per-file claims prevent repeats across workers and
  * redeploys; an uncertain send is never automatically retried. */
-export async function sendProductWelcomeMedia(storeId:number,conversationId:number):Promise<boolean> {
+export async function sendProductWelcomeMedia(storeId:number,conversationId:number,productId:number|null=null):Promise<boolean> {
  const sender=currentMetaSender(storeId) || null;
- const eligible=async()=> (await pool.query(`SELECT p.*,c.id AS conversation_id,c.order_id,c.customer_phone,c.meta_phone_number_id,s.enabled_product_ids,s.scope_mode
+ const eligible=async()=> (await pool.query(`SELECT p.*,c.id AS conversation_id,c.order_id,c.customer_phone,c.meta_phone_number_id,s.enabled_product_ids,s.scope_mode,o.source AS order_source
  FROM ai_conversations c JOIN orders o ON o.id=c.order_id AND o.store_id=c.store_id
- JOIN order_items i ON i.order_id=o.id JOIN products p ON p.id=i.product_id AND p.store_id=c.store_id
+ JOIN products p ON p.store_id=c.store_id AND (p.id=$4::integer OR ($4::integer IS NULL AND EXISTS(SELECT 1 FROM order_items i WHERE i.order_id=o.id AND i.product_id=p.id)))
  JOIN ai_settings s ON s.store_id=c.store_id
  WHERE c.id=$1 AND c.store_id=$2 AND c.meta_phone_number_id IS NOT DISTINCT FROM $3::text
- AND coalesce(c.is_manual,0)=0 AND c.status IN ('active','confirmed') AND o.source='whatsapp' AND o.status='nouveau'
- AND s.enabled=1 AND p.archived_at IS NULL ORDER BY i.id`,[conversationId,storeId,sender])).rows
- .filter((p:any)=>aiSourceMatches(p.scope_mode,'whatsapp') && aiProductsMatch(p.enabled_product_ids,[p.id]));
+ AND coalesce(c.is_manual,0)=0 AND c.status IN ('active','confirmed') AND ($4::integer IS NOT NULL OR (o.source='whatsapp' AND o.status='nouveau'))
+ AND s.enabled=1 AND p.archived_at IS NULL ORDER BY p.id`,[conversationId,storeId,sender,productId])).rows
+ .filter((p:any)=>aiSourceMatches(p.scope_mode,p.order_source) && aiProductsMatch(p.enabled_product_ids,[p.id]));
  const products=await eligible();let attempted=false;
  for(const p of products){
   const lists:[string,unknown][]=[['image',p.whatsapp_image_urls?.length?p.whatsapp_image_urls:[p.whatsapp_image_url || p.image_url]],['video',p.whatsapp_video_urls?.length?p.whatsapp_video_urls:[p.whatsapp_video_url]],['audio',p.whatsapp_audio_urls?.length?p.whatsapp_audio_urls:[p.whatsapp_audio_url]]];

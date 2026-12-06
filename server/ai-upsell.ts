@@ -22,7 +22,7 @@ export type UpsellResult={reply?:string;product?:any;applied?:boolean;appliedOrd
 /** An enquiry only changes the discussion focus. The extra line is committed
  * atomically only after approval of an exact, current, priced proposal. */
 export async function handleAiUpsell(storeId:number,conversationId:number,message:string,lastQuestion:string,settings:any,
- classify:(message:string,names:string[],current:string|null)=>Promise<string|null>):Promise<UpsellResult|null> {
+ classify:(message:string,names:string[],current:string|null)=>Promise<string|null>,productHint=''):Promise<UpsellResult|null> {
  const sender=currentMetaSender(storeId);
  const conv=(await pool.query(`SELECT * FROM ai_conversations WHERE id=$1 AND store_id=$2 AND ($3::text IS NULL OR meta_phone_number_id=$3)`,[conversationId,storeId,sender || null])).rows[0];
  if(!conv?.order_id || conv.is_manual===1)return null;
@@ -39,11 +39,12 @@ export async function handleAiUpsell(storeId:number,conversationId:number,messag
  const mentionsOriginal=!!original && (` ${norm(message)} `).includes(` ${norm(original.name)} `);
  const candidates=catalog.filter((p:any)=>!items.some((i:any)=>i.product_id===p.id) || state?.product_id===p.id);
  const text=norm(message);
- const direct=candidates.filter((p:any)=>p.name && (` ${text} `).includes(` ${norm(p.name)} `));
+ const productText=norm([message,mentionsOriginal?'':productHint].filter(Boolean).join(' '));
+ const direct=candidates.filter((p:any)=>p.name && (` ${productText} `).includes(` ${norm(p.name)} `));
  let product=direct.length===1?direct[0]:null;
  if(direct.length>1)return {reply:'على شنو من منتج كتهضر؟ سمي ليا واحد باش نعطيك الثمن ديالو ونراجعو الإضافة.'};
- if(!product && !explicitConfirmation(message) && !decline(message) && candidates.length && (/[?؟]/.test(message) || /(?:منتج|بغيت|عندكم|كاين|واش|شاحن|product|produit|brit|bghit|nzid|3ndkom|3ndk|wach|kayna|kayn)/.test(text))){
-  const name=await classify(message,candidates.map((p:any)=>p.name),items.map((i:any)=>i.raw_product_name).filter(Boolean).join('، ') || null);
+ if(!product && !explicitConfirmation(message) && !decline(message) && candidates.length && (productHint || /[?؟]/.test(message) || /(?:منتج|بغيت|عندكم|كاين|واش|شاحن|product|produit|brit|bghit|nzid|3ndkom|3ndk|wach|kayna|kayn)/.test(text))){
+  const name=await classify([message,mentionsOriginal?'':productHint].filter(Boolean).join('\n'),candidates.map((p:any)=>p.name),items.map((i:any)=>i.raw_product_name).filter(Boolean).join('، ') || null);
   product=candidates.find((p:any)=>p.name===name) || null;
  }
  if(!product && mentionsOriginal){
