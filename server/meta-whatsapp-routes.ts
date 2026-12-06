@@ -1,3 +1,4 @@
+import {followupSettings,prepareDeliveryFollowupTemplates,runDeliveryFollowups} from './ai-delivery-followup';
 import {registerMetaNumberRoutes} from './meta-number-routes';
 import {currentMetaSender,withMetaSender} from './meta-sender-context';
 import {registerAiDashboardRoutes} from './ai-confirmation-dashboard';
@@ -51,7 +52,7 @@ export function registerMetaWhatsappRoutes(app:Express){
   const messages=(await pool.query(`SELECT id,phone,kind,status,error_code,created_at,updated_at FROM meta_whatsapp_messages
     WHERE store_id=$1 AND phone_number_id=$2 ORDER BY id DESC LIMIT 30`,[store,c?.phone_number_id || ''])).rows;
   const queue=(await pool.query(`SELECT state,count(*)::int AS count FROM meta_whatsapp_content_queue WHERE store_id=$1 AND phone_number_id=$2 GROUP BY state`,[store,c?.phone_number_id || ''])).rows;
-  res.json({voiceReplies:!!c?.voice_replies,configured:!!c,active:!!c?.active,displayPhone:c?.display_phone || '',wabaId:c?.waba_id || '',phoneNumberId:c?.phone_number_id || '',
+  res.json({deliveryFollowup:await followupSettings(store,c?.phone_number_id || ''),voiceReplies:!!c?.voice_replies,configured:!!c,active:!!c?.active,displayPhone:c?.display_phone || '',wabaId:c?.waba_id || '',phoneNumberId:c?.phone_number_id || '',
    connectionHealth:metaConnectionHealth(c),template:metaTemplateSetup(c),appReady:ready(),pilotAllowed:pilotAllowed(store),embeddedReady:!!embeddedSignupConfig(store),
    appId:process.env.META_APP_ID || '',graphVersion:metaGraphVersion(),
    webhookUrl:`${new URL(process.env.PUBLIC_APP_URL || 'https://www.tajergrow.com').origin}/api/meta/whatsapp/webhook`,messages,queue});
@@ -65,6 +66,15 @@ export function registerMetaWhatsappRoutes(app:Express){
   if(!c?.active)return res.status(400).json({message:'Connectez votre WhatsApp officiel avant de choisir les réponses vocales.'});
   await pool.query('UPDATE meta_whatsapp_connections SET voice_replies=$1 WHERE store_id=$2 AND phone_number_id=$3',[enabled,req.user.storeId,c.phone_number_id]);
   res.json({voiceReplies:enabled});
+ }));
+ app.post('/api/automation/meta/delivery-followup',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
+  const {enabled}=z.object({enabled:z.boolean()}).parse(req.body);
+  const c=await getMetaConnection(req.user.storeId);
+  if(!c?.active)return res.status(400).json({message:'Connectez votre WhatsApp officiel avant le suivi.'});
+  await pool.query(`INSERT INTO meta_delivery_followup_settings(store_id,phone_number_id,enabled) VALUES($1,$2,$3)
+   ON CONFLICT(store_id,phone_number_id) DO UPDATE SET enabled=excluded.enabled,enabled_at=CASE WHEN excluded.enabled AND NOT meta_delivery_followup_settings.enabled THEN now() ELSE meta_delivery_followup_settings.enabled_at END`,[req.user.storeId,c.phone_number_id,enabled]);
+  if(enabled)void prepareDeliveryFollowupTemplates(c,true).catch(()=>{});
+  res.json({deliveryFollowup:await followupSettings(req.user.storeId,c.phone_number_id)});
  }));
  app.post('/api/automation/meta/audio-preview',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
   const store=req.user.storeId,c=await getMetaConnection(store);
@@ -195,6 +205,7 @@ export function registerMetaWhatsappRoutes(app:Express){
  });
  if(!workerStarted){
   workerStarted=true;const timer=setInterval(()=>{void processMetaJobs();},5000);timer.unref();
+  const deliveryFollowup=setInterval(()=>{void runDeliveryFollowups();},60000);deliveryFollowup.unref();
   const templates=setInterval(()=>{void refreshPendingMetaTemplates();},60000);templates.unref();
  }
 }
