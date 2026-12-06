@@ -1,3 +1,4 @@
+import { checkoutWhatsAppConsent, webhookWhatsAppConsent } from "./whatsapp-checkout-consent";
 import { withMetaSender } from './meta-sender-context';
 import { shippingAccountMatches } from "./services/carriers/account-scope";
 import { saveStockVariants } from "./services/save-stock-variants";
@@ -37,6 +38,7 @@ import path from "path";
 import archiver from "archiver";
 import { addSSEClient, broadcastToStore } from "./sse";
 import { triggerAIForNewOrder } from "./ai-agent";
+import { getWaAutoSettings, saveWaAutoSettings } from "./whatsapp-auto-settings";
 import { shipOrderToCarrier, resolveAmeexStockLines, mapAmeexStatus, getDigylogDeliveryCost, mapOzonStatus, mapEcStatus, mapEcNumericStatus, mapEcDeliveryStatus, getEcStatusName, fetchEcStatusTable, sanitizeArabicText, mapSenditStatus, syncSenditDistricts, testSenditConnection, testOlivraisonConnection } from "./services/carrier-service";
 import { emitNewOrder, emitOrderUpdated } from "./socket";
 import { pushOrderToSheet } from "./services/gsheets-push";
@@ -90,13 +92,6 @@ async function getVitipsCityAbbrWithTimeout(
 function stripHtml(val: string | null | undefined): string {
   if (!val) return "";
   return val.replace(/<[^>]*>/g, "").trim();
-}
-
-// ── WhatsApp auto-send settings — per-store, in-memory ───────────────────────
-const waAutoSettings: Record<number, { aiConfirmation: boolean; recoveryMessages: boolean; marketingAuto: boolean }> = {};
-
-export function getWaAutoSettings(storeId: number) {
-  return waAutoSettings[storeId] ?? { aiConfirmation: false, recoveryMessages: false, marketingAuto: false };
 }
 
 // All user-uploaded files live under DATA_DIR so Railway volumes work correctly.
@@ -6848,6 +6843,7 @@ export async function registerRoutes(
         customerPhone: parsed.customerPhone,
         customerAddress: parsed.customerAddress,
         customerCity: parsed.customerCity,
+        whatsappConfirmationConsent: webhookWhatsAppConsent(payload, parsed.customerPhone),
         status: 'nouveau',
         totalPrice: parsed.totalPrice,
         productCost,
@@ -7359,10 +7355,8 @@ export async function registerRoutes(
 
       res.json({ success: true, orderId: order.id });
 
-      if (getWaAutoSettings(storeId).aiConfirmation) {
-        triggerAIForNewOrder(storeId, order.id, customerPhone, customerName, firstProductId)
-          .catch(err => console.error(`[AI] YouCan trigger failed for order ${order.id}:`, err.message));
-      }
+      triggerAIForNewOrder(storeId, order.id, customerPhone, customerName, firstProductId)
+        .catch(err => console.error(`[AI] YouCan trigger failed for order ${order.id}:`, err.message));
     } catch (err: any) {
       console.error("[YOUCAN-WEBHOOK] Error:", err);
       res.status(500).json({ success: false, message: "Processing failed" });
@@ -7505,7 +7499,9 @@ export async function registerRoutes(
         storeId, magasinId: tokenMagasinId,
         orderNumber: parsed.orderNumber, customerName: parsed.customerName,
         customerPhone: parsed.customerPhone, customerAddress: parsed.customerAddress,
-        customerCity: resolvedCity, status: 'nouveau', totalPrice: parsed.totalPrice,
+        customerCity: resolvedCity,
+        whatsappConfirmationConsent: webhookWhatsAppConsent(payload, parsed.customerPhone),
+        status: 'nouveau', totalPrice: parsed.totalPrice,
         productCost, shippingCost: 0, adSpend: 0, source: provider, comment: parsed.comment,
         rawProductName, variantDetails, rawQuantity,
         utmSource: parsed.utmSource || null, utmCampaign: parsed.utmCampaign || null,
@@ -7558,12 +7554,8 @@ export async function registerRoutes(
       if (waState.state !== "connected") {
         console.warn(`[WhatsApp:${storeId}] ⚠️ Not connected (state=${waState.state}) — AI message will be queued`);
       }
-      if (getWaAutoSettings(storeId).aiConfirmation) {
-        triggerAIForNewOrder(storeId, order.id, parsed.customerPhone, parsed.customerName, firstProductId)
-          .catch(err => console.error(`[AI] Trigger failed for order ${order.id}:`, err.message));
-      } else {
-        console.log('[WA] AI confirmation disabled — skipping auto-send');
-      }
+      triggerAIForNewOrder(storeId, order.id, parsed.customerPhone, parsed.customerName, firstProductId)
+        .catch(err => console.error(`[AI] Trigger failed for order ${order.id}:`, err.message));
     } catch (err: any) {
       console.error(`Token webhook error (${provider}):`, err);
       res.status(500).json({ message: 'Webhook processing failed' });
@@ -7717,6 +7709,7 @@ export async function registerRoutes(
       const wpOrder = await storage.createOrder({
         storeId, magasinId: wpMagasinId,
         orderNumber, customerName, customerPhone, customerAddress, customerCity,
+        whatsappConfirmationConsent: checkoutWhatsAppConsent(lead.whatsapp_confirmation_opt_in, customerPhone),
         rawProductName: productName || null,
         status: 'nouveau', totalPrice, productCost: matchedWP ? matchedWP.costPrice : 0,
         shippingCost: 0, adSpend: 0, source: 'wordpress', comment: null,
@@ -7730,12 +7723,8 @@ export async function registerRoutes(
       broadcastToStore(storeId, "new_order", { id: wpOrder.id, orderNumber });
       res.json({ success: true, orderId: wpOrder.id });
       // ── Fire-and-forget: AI WhatsApp confirmation ──────────────
-      if (getWaAutoSettings(storeId).aiConfirmation) {
-        triggerAIForNewOrder(storeId, wpOrder.id, customerPhone, customerName, matchedWP?.id)
-          .catch(err => console.error(`[AI] WordPress trigger failed for order ${wpOrder.id}:`, err.message));
-      } else {
-        console.log('[WA] AI confirmation disabled — skipping auto-send');
-      }
+      triggerAIForNewOrder(storeId, wpOrder.id, customerPhone, customerName, matchedWP?.id)
+        .catch(err => console.error(`[AI] WordPress trigger failed for order ${wpOrder.id}:`, err.message));
     } catch (err: any) {
       console.error('WordPress webhook error:', err);
       if (wpStoreIdForCatch) {
@@ -7831,12 +7820,8 @@ export async function registerRoutes(
       }).catch(() => {});
       res.json({ success: true, orderId: order.id });
       // ── Fire-and-forget: AI WhatsApp confirmation ──────────────
-      if (getWaAutoSettings(storeId).aiConfirmation) {
-        triggerAIForNewOrder(storeId, order.id, customerPhone, customerName, matched?.id)
-          .catch(err => console.error(`[AI] GSheets trigger failed for order ${order.id}:`, err.message));
-      } else {
-        console.log('[WA] AI confirmation disabled — skipping auto-send');
-      }
+      triggerAIForNewOrder(storeId, order.id, customerPhone, customerName, matched?.id)
+        .catch(err => console.error(`[AI] GSheets trigger failed for order ${order.id}:`, err.message));
     } catch (err: any) {
       console.error('GSheets webhook error:', err);
       res.status(500).json({ message: 'Processing failed' });
@@ -7931,12 +7916,8 @@ export async function registerRoutes(
       console.log(`[GSheets-API] New order #${orderNumber} for store ${storeId} — ${customerName} / ${customerPhone}`);
       notifyNewOrder({ id: order.id, storeId, assignedToId: nextAgentId ?? null, customerName, customerCity: customerCity ?? null, totalPrice: order.totalPrice || 0 });
       res.json({ success: true, orderId: order.id });
-      if (getWaAutoSettings(storeId).aiConfirmation) {
-        triggerAIForNewOrder(storeId, order.id, customerPhone, customerName, matched?.id)
-          .catch(err => console.error(`[AI] GSheets-API trigger failed for order ${order.id}:`, err.message));
-      } else {
-        console.log('[WA] AI confirmation disabled — skipping auto-send');
-      }
+      triggerAIForNewOrder(storeId, order.id, customerPhone, customerName, matched?.id)
+        .catch(err => console.error(`[AI] GSheets-API trigger failed for order ${order.id}:`, err.message));
     } catch (err: any) {
       console.error("[GSheets-API] Webhook error:", err);
       res.status(500).json({ success: false, message: "Processing failed" });
@@ -9149,6 +9130,7 @@ function ensureHeaders(sheet) {
           productCost,
           shippingCost: 0,
           adSpend: 0,
+          whatsappConfirmationConsent: webhookWhatsAppConsent(payload, parsed.customerPhone),
           source: "shopify",
           comment: parsed.comment || null,
           rawProductName: shopifyRawProductName,
@@ -9295,6 +9277,7 @@ function ensureHeaders(sheet) {
         customerPhone: parsed.customerPhone, customerAddress: parsed.customerAddress,
         customerCity: parsed.customerCity, status: 'nouveau', totalPrice: parsed.totalPrice,
         productCost, shippingCost: 0, adSpend: 0, source: 'shopify', comment: parsed.comment,
+        whatsappConfirmationConsent: webhookWhatsAppConsent(payload, parsed.customerPhone),
         rawProductName: legacyRawProductName,
         variantDetails: legacyVariantDetails,
         rawQuantity: legacyRawQuantity,
@@ -9513,11 +9496,9 @@ function ensureHeaders(sheet) {
       res.status(201).json(order);
 
       // Fire-and-forget: AI confirmation trigger
-      if (data.status !== 'confirme' && getWaAutoSettings(storeId).aiConfirmation) {
+      if (data.status === 'nouveau') {
         const firstProductId = data.items[0]?.productId ?? null;
         triggerAIForNewOrder(storeId, order.id, data.customerPhone, data.customerName, firstProductId).catch(console.error);
-      } else {
-        console.log('[WA] AI confirmation disabled — skipping auto-send');
       }
     } catch (err) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0].message });
@@ -9989,11 +9970,7 @@ function ensureHeaders(sheet) {
       res.status(201).json(finalOrder || order);
 
       // Fire-and-forget: AI confirmation trigger
-      if (getWaAutoSettings(storeId).aiConfirmation) {
-        triggerAIForNewOrder(storeId, order.id, data.customerPhone, data.customerName, orderItemsToCreate[0]?.productId).catch(console.error);
-      } else {
-        console.log('[WA] AI confirmation disabled — skipping auto-send');
-      }
+      triggerAIForNewOrder(storeId, order.id, data.customerPhone, data.customerName, orderItemsToCreate[0]?.productId).catch(console.error);
       // Fire-and-forget: web push for new order
       notifyNewOrder({ id: order.id, storeId, assignedToId: nextAgentId ?? null, customerName: data.customerName, customerCity: data.customerCity, totalPrice });
     } catch (err) {
@@ -20388,6 +20365,7 @@ ${proofRef || testimonials.length > 0 ? `
         <input class="form-input" id="f-city" type="text" placeholder="Ex: Casablanca">
         <label class="form-label">Adresse (optionnel)</label>
         <input class="form-input" id="f-addr" type="text" placeholder="Ex: Rue Hassan II, Appt 5">
+        <label class="form-label"><input id="f-whatsapp-opt-in" type="checkbox"> J’accepte de recevoir la confirmation de cette commande sur WhatsApp.</label>
         <p id="errMsg" style="color:#ef4444;font-size:13px;margin-bottom:10px;display:none"></p>
         <button type="submit" id="submitBtn" class="cta-btn" style="border:none">✅ Confirmer ma commande — <span id="btn-price">${page.priceDH}</span> DH</button>
         <p style="text-align:center;font-size:12px;opacity:.5;margin-top:8px">🔒 Paiement à la livraison · Satisfait ou remboursé</p>
@@ -20395,7 +20373,7 @@ ${proofRef || testimonials.length > 0 ? `
       <div class="success-box" id="successBox">
         <div style="font-size:56px;margin-bottom:16px">🎉</div>
         <h3 style="color:#10b981;font-size:22px;font-weight:900;margin-bottom:8px">Commande Confirmée !</h3>
-        <p>Shukran bzzaf ! Notre équipe va vous contacter sur WhatsApp pour confirmer la livraison.</p>
+        <p>Shukran bzzaf ! Votre commande a bien été reçue.</p>
       </div>
     </div>
   </div>
@@ -20416,7 +20394,7 @@ function submitOrder(e){
   e.preventDefault();
   var btn=document.getElementById('submitBtn');
   btn.textContent='⏳ Envoi en cours...';btn.disabled=true;
-  var body={customerName:document.getElementById('f-name').value,customerPhone:document.getElementById('f-phone').value,customerCity:document.getElementById('f-city').value,customerAddress:document.getElementById('f-addr').value,quantity:qty};
+  var body={customerName:document.getElementById('f-name').value,customerPhone:document.getElementById('f-phone').value,customerCity:document.getElementById('f-city').value,customerAddress:document.getElementById('f-addr').value,quantity:qty,whatsappConfirmationOptIn:document.getElementById('f-whatsapp-opt-in').checked};
   fetch('/api/lp/${page.slug}/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
   .then(function(r){return r.json();})
   .then(function(j){
@@ -20553,6 +20531,7 @@ function submitOrder(e){
         customerCity: z.string().default(""),
         customerAddress: z.string().default(""),
         quantity: z.number().min(1).default(1),
+        whatsappConfirmationOptIn: z.boolean().optional(),
       });
       const data = schema.parse(req.body);
 
@@ -20567,6 +20546,7 @@ function submitOrder(e){
         orderNumber,
         customerName: data.customerName,
         customerPhone: data.customerPhone,
+        whatsappConfirmationConsent: checkoutWhatsAppConsent(data.whatsappConfirmationOptIn, data.customerPhone),
         customerCity: data.customerCity,
         customerAddress: data.customerAddress,
         status: "nouveau",
@@ -20580,9 +20560,11 @@ function submitOrder(e){
         canOpen: 1,
       }).returning();
 
-      // Insert order item
+      const catalog = await storage.getProductsByStore(page.storeId);
+      const { productId } = resolveProductId(page.productName, catalog);
       await db.insert(orderItems).values({
         orderId: order.id,
+        productId,
         rawProductName: page.productName,
         quantity: data.quantity,
         price: totalPriceCents,
@@ -20616,6 +20598,7 @@ function submitOrder(e){
       }).catch(() => {});
 
       res.json({ success: true, orderId: order.id, orderNumber });
+      triggerAIForNewOrder(page.storeId, order.id, order.customerPhone, order.customerName).catch(console.error);
     } catch (err: any) {
       console.error("[LP public order]", err.message);
       res.status(400).json({ message: err.message });
@@ -20623,16 +20606,30 @@ function submitOrder(e){
   });
 
   // ── WhatsApp auto-send settings API ──────────────────────────────────────
-  app.get('/api/whatsapp/auto-settings', requireAuth, (req: any, res: any) => {
-    const storeId = req.user!.storeId!;
-    res.json(getWaAutoSettings(storeId));
+  const waAutoSettingsInput = z.object({
+    aiConfirmation: z.boolean(),
+    recoveryMessages: z.boolean(),
+    marketingAuto: z.boolean(),
+  }).partial().strict();
+
+  app.get('/api/whatsapp/auto-settings', requireAuth, async (req: any, res) => {
+    try {
+      res.json(await getWaAutoSettings(req.user!.storeId!));
+    } catch (error) {
+      console.error('[WA Settings] Read failed:', error);
+      res.status(500).json({ message: 'Impossible de charger les paramètres WhatsApp.' });
+    }
   });
 
-  app.post('/api/whatsapp/auto-settings', requireAuth, (req: any, res: any) => {
-    const storeId = req.user!.storeId!;
-    waAutoSettings[storeId] = req.body;
-    console.log(`[WA Settings] Store ${storeId}:`, req.body);
-    res.json({ success: true });
+  app.post('/api/whatsapp/auto-settings', requireAuth, async (req: any, res) => {
+    const input = waAutoSettingsInput.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ message: 'Paramètres WhatsApp invalides.' });
+    try {
+      res.json({ success: true, ...await saveWaAutoSettings(req.user!.storeId!, input.data) });
+    } catch (error) {
+      console.error('[WA Settings] Save failed:', error);
+      res.status(500).json({ message: 'Impossible de sauvegarder les paramètres WhatsApp.' });
+    }
   });
 
   app.post('/api/debug/ameex-test', requireAuth, async (req: any, res: any) => {
@@ -21087,10 +21084,8 @@ function submitOrder(e){
             createdAt: new Date().toLocaleString("fr-MA"),
             sourceUrl: "gsheets_script",
           }).catch(() => {});
-          if (getWaAutoSettings(storeId).aiConfirmation) {
-            triggerAIForNewOrder(storeId, order.id, parsed.customerPhone, parsed.customerName, matched?.id)
-              .catch(err => console.error(`[AI] SheetsScript trigger failed for order ${order.id}:`, err.message));
-          }
+          triggerAIForNewOrder(storeId, order.id, parsed.customerPhone, parsed.customerName, matched?.id)
+            .catch(err => console.error(`[AI] SheetsScript trigger failed for order ${order.id}:`, err.message));
           created++;
         } catch (rowErr: any) {
           console.error("[SheetsScript] Row error:", rowErr.message);

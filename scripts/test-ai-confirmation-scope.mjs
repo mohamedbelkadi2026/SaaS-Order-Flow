@@ -5,9 +5,10 @@ import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import { drizzle } from 'drizzle-orm/pglite';
-import { pgTable, serial, integer, text, jsonb } from 'drizzle-orm/pg-core';
+import { pgTable, serial, integer, text, jsonb, boolean } from 'drizzle-orm/pg-core';
 import { eq, and, asc, sql, inArray } from 'drizzle-orm';
 import { PGlite } from '@electric-sql/pglite';
+import { z } from 'zod';
 const read = p => readFile(new URL('../' + p, import.meta.url), 'utf8');
 const strip = s => stripTypeScriptTypes(s, { mode: 'transform' });
 const asModule = s => import('data:text/javascript;base64,' + Buffer.from(strip(s)).toString('base64'));
@@ -17,6 +18,10 @@ const orders = pgTable('orders', { id: serial('id').primaryKey(), storeId: integ
 const products = pgTable('products', { id: serial('id').primaryKey(), storeId: integer('store_id') });
 const orderItems = pgTable('order_items', { id: serial('id').primaryKey(), orderId: integer('order_id'), productId: integer('product_id') });
 const aiSettings = pgTable('ai_settings', { storeId: integer('store_id').primaryKey(), scopeMode: text('scope_mode'), enabled: integer('enabled'), enabledProductIds: jsonb('enabled_product_ids'), systemPrompt: text('system_prompt'), greenApiInstanceId:text('green_api_instance_id'), greenApiApiToken:text('green_api_api_token'), openrouterApiKey:text('openrouter_api_key'), openaiApiKey:text('openai_api_key') });
+const whatsappAutoSettings = pgTable('whatsapp_auto_settings', {
+  storeId: integer('store_id').primaryKey(), aiConfirmation: boolean('ai_confirmation'),
+  recoveryMessages: boolean('recovery_messages'), marketingAuto: boolean('marketing_auto'),
+});
 const aiConversations = pgTable('ai_conversations', { metaPhoneNumberId:text('meta_phone_number_id'), id: serial('id').primaryKey(), storeId: integer('store_id'), orderId: integer('order_id'), customerPhone: text('customer_phone'), customerName: text('customer_name'), status: text('status'), isNewLead: integer('is_new_lead'), isManual: integer('is_manual'), conversationStep: integer('conversation_step') });
 const source = await read('server/ai-agent.ts');
 const triggerSource = source.slice(source.indexOf('async function reserveAiOutreach('), source.indexOf('/* ═════════', source.indexOf('export async function triggerAIForNewOrder(')));
@@ -29,8 +34,13 @@ async function setup() {
     CREATE TABLE meta_whatsapp_connections(store_id int,active boolean,is_default boolean,phone_number_id text);CREATE TABLE meta_whatsapp_magasin_senders(store_id int,magasin_id int,phone_number_id text);
  CREATE TABLE ai_settings(store_id int PRIMARY KEY,scope_mode text,enabled int,enabled_product_ids jsonb,system_prompt text,green_api_instance_id text,green_api_api_token text,openrouter_api_key text,openai_api_key text);
     CREATE TABLE ai_conversations(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text,status text,is_new_lead int DEFAULT 0,is_manual int,conversation_step int,meta_phone_number_id text);`);
+  await pg.exec('CREATE TABLE stores(id int PRIMARY KEY); INSERT INTO stores VALUES (91), (92)');
+  await pg.exec(await read('migrations/2026_12_06_whatsapp_auto_settings.sql'));
   await pg.exec(await read('migrations/2026_10_28_ai_confirmation_candidates.sql'));
   const db = drizzle(pg), sent = [], logs = [], lockSql = [];
+  const autoSettingsSource = (await read('server/whatsapp-auto-settings.ts')).replace(/^import .*;$/gm, '').replaceAll('export ', '');
+  const autoSettings = vm.runInNewContext(strip(autoSettingsSource + '\n({getWaAutoSettings,saveWaAutoSettings})'),
+    { db, eq, aiSettings, whatsappAutoSettings });
   const storage = {
     getAiSettings: async storeId => (await db.select().from(aiSettings).where(eq(aiSettings.storeId, storeId)))[0],
     createAiLog: async v => logs.push(v), updateAiConversationLastMessage: async () => {},
@@ -45,14 +55,14 @@ async function setup() {
     } })));
     return typeof target[prop] === 'function' ? target[prop].bind(target) : target[prop];
   } });
-  const ctx = { currentMetaSender,withOrderMetaSender:async(store,order,run)=>run(),db: triggerDb, storage, orders, orderItems, aiConversations, eq, and, sql,
+  const ctx = { ...autoSettings, currentMetaSender,withOrderMetaSender:async(store,order,run)=>run(),db: triggerDb, storage, orders, orderItems, aiConversations, eq, and, sql,
     aiSourceMatches, aiProductsMatch, console: { log(){}, warn(){}, error(e){ throw new Error(e); } },
     getMetaConnection:async()=>null, storeCanAutoConfirm: async () => true, getOrderContext: async () => ({ productName:'Test' }),
     getStoreName: async () => 'Test store', broadcastToStore(){}, queueWhatsApp: async (...args) => sent.push(args), sendWhatsAppButtons: async () => false, sendWhatsAppMessage: async (...args) => { sent.push(args); return true; }, Date };
   const trigger = vm.runInNewContext(strip(triggerSource.replace('export ', '') + '\ntriggerAIForNewOrder'), ctx);
-  const batch = vm.runInNewContext(strip(jobSource.replaceAll('export ', '') + '\nrunAiConfirmationBatch'), { db, orders, orderItems, aiSettings, aiConversations, eq, and, asc, sql, triggerAIForNewOrder: trigger });
+  const batch = vm.runInNewContext(strip(jobSource.replaceAll('export ', '') + '\nrunAiConfirmationBatch'), { db, orders, orderItems, aiSettings, aiConversations, whatsappAutoSettings, eq, and, asc, sql, triggerAIForNewOrder: trigger });
   let next = 0;
-  return { pg, db, storage, sent, logs, trigger, batch, ctx, lockSql, triggerDb,
+  return { pg, db, storage, sent, logs, trigger, batch, ctx, lockSql, triggerDb, autoSettings,
     setting: data => db.insert(aiSettings).values({ storeId:91, enabled:1, scopeMode:'all_sources', enabledProductIds:[], greenApiInstanceId:'71070000001',greenApiApiToken:'test-green',openrouterApiKey:'test-ai', ...data }).onConflictDoUpdate({ target:aiSettings.storeId, set:Object.keys(data).length ? data : {enabled:1} }),
     add: async (data = {}, ids = [10]) => {
       const [row] = await db.insert(orders).values({ storeId:91, status:'nouveau', source:'wordpress', customerPhone:`+21260000${String(++next).padStart(4,'0')}`, customerName:'Client', ...data }).returning();
@@ -134,6 +144,47 @@ test('worker starts existing and incoming Nouveaux automatically, bounded to fiv
     await t.batch();assert.equal(t.sent.length,7);
     await t.add({source:'whatsapp'});await t.batch();assert.equal(t.sent.length,8);
     await t.setting({enabled:0});await t.add({source:'whatsapp'});await t.batch();assert.equal(t.sent.length,8);
+  } finally { await t.pg.close(); }
+});
+
+test('durable auto settings preserve independent switches and both new-order entry points honor them', async () => {
+  const t = await setup();
+  try {
+    await t.setting({scopeMode:'all_sources',enabledProductIds:[10]});
+    assert.equal((await t.autoSettings.getWaAutoSettings(91)).aiConfirmation,true);
+    const source = await read('server/routes.ts');
+    const routes = new Map();
+    const app = {
+      get:(url,_auth,handler)=>routes.set('GET '+url,handler),
+      post:(url,_auth,handler)=>routes.set('POST '+url,handler),
+    };
+    vm.runInNewContext(strip(source.slice(source.indexOf('  const waAutoSettingsInput'),source.indexOf("  app.post('/api/debug/ameex-test'"))),
+      {app,z,requireAuth(){},console,...t.autoSettings});
+    const request = async (method,storeId,body={}) => {
+      let code=200, value;
+      const response={status(n){code=n;return this},json(data){value=data;return this}};
+      await routes.get(method+' /api/whatsapp/auto-settings')({body,user:{storeId}},response);
+      return {code,value};
+    };
+    await Promise.all([
+      request('POST',91,{aiConfirmation:false}),
+      request('POST',91,{recoveryMessages:true}),
+      request('POST',91,{marketingAuto:true}),
+    ]);
+    assert.equal((await request('POST',91,{aiConfirmation:'true'})).code,400);
+    assert.deepEqual({...((await request('GET',91)).value)}, {aiConfirmation:false,recoveryMessages:true,marketingAuto:true});
+    assert.equal((await request('GET',92)).value.recoveryMessages,false);
+
+    const website = await t.add({source:'woocommerce'});
+    const whatsApp = await t.add({source:'whatsapp'});
+    await t.trigger(91,website.id,website.customerPhone,website.customerName);
+    await t.batch();
+    assert.equal(t.sent.length,0);
+    await request('POST',91,{aiConfirmation:true});
+    await t.trigger(91,website.id,website.customerPhone,website.customerName);
+    await t.batch();
+    assert.deepEqual(t.sent.map(message=>message[0]),[website.customerPhone,whatsApp.customerPhone]);
+    assert.equal((await request('GET',91)).value.marketingAuto,true);
   } finally { await t.pg.close(); }
 });
 

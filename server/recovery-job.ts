@@ -3,7 +3,7 @@ import { triggerRecoveryMessage } from "./ai-agent";
 import { db } from "./db";
 import { products, orderItems } from "@shared/schema";
 import { eq } from "drizzle-orm";
-import { getWaAutoSettings } from "./routes";
+import { getWaAutoSettings } from "./whatsapp-auto-settings";
 
 const JOB_INTERVAL_MS = 5 * 60 * 1000; // check every 5 minutes
 
@@ -27,7 +27,7 @@ async function runRecoveryJob() {
       const { storeId, waitMinutes } = settings;
 
       // Honour the per-store auto-settings toggle
-      if (!getWaAutoSettings(storeId).recoveryMessages) {
+      if (!(await getWaAutoSettings(storeId)).recoveryMessages) {
         console.log(`[Recovery] Store ${storeId}: recovery messages disabled — skipping`);
         continue;
       }

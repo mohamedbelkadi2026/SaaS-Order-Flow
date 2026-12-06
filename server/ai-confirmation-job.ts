@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { aiSettings, orders, orderItems, aiConversations } from "@shared/schema";
+import { aiSettings, orders, orderItems, aiConversations, whatsappAutoSettings } from "@shared/schema";
 import { and, eq, asc, sql } from "drizzle-orm";
 import { triggerAIForNewOrder } from "./ai-agent";
 
@@ -8,6 +8,9 @@ import { triggerAIForNewOrder } from "./ai-agent";
 export async function runAiConfirmationBatch() {
   const settings = await db.select({ storeId: aiSettings.storeId, scopeMode: aiSettings.scopeMode,
     enabledProductIds: aiSettings.enabledProductIds }).from(aiSettings).where(and(eq(aiSettings.enabled, 1),
+      sql`NOT EXISTS (SELECT 1 FROM ${whatsappAutoSettings}
+        WHERE ${whatsappAutoSettings.storeId} = ${aiSettings.storeId}
+          AND ${whatsappAutoSettings.aiConfirmation} = false)`,
       sql`(EXISTS (SELECT 1 FROM meta_whatsapp_connections m WHERE m.store_id=${aiSettings.storeId} AND m.active=true) OR
         (NOT EXISTS (SELECT 1 FROM meta_whatsapp_connections m WHERE m.store_id=${aiSettings.storeId} AND m.is_default=true) AND
          trim(coalesce(${aiSettings.greenApiInstanceId}, '')) <> '' AND trim(coalesce(${aiSettings.greenApiApiToken}, '')) <> ''))`,
