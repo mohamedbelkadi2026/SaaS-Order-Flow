@@ -41,18 +41,18 @@ async function fixture(){
  const orders=pgTable('orders',{id:integer('id'),storeId:integer('store_id'),customerPhone:text('customer_phone'),status:text('status'),source:text('source')});
  const products=pgTable('products',{id:integer('id'),storeId:integer('store_id'),name:text('name'),sellingPrice:integer('selling_price'),whatsappPrice:integer('whatsapp_price'),whatsappDescription:text('whatsapp_description'),whatsappImageUrls:jsonb('whatsapp_image_urls'),whatsappAudioUrls:jsonb('whatsapp_audio_urls'),whatsappVideoUrls:jsonb('whatsapp_video_urls')});
  const aiConversations=pgTable('ai_conversations',{id:integer('id'),storeId:integer('store_id'),orderId:integer('order_id'),isManual:integer('is_manual'),status:text('status')});
- const db=drizzle(pg),sent=[],created=[],logs=[];let orphan=true,settings={enabled:1,scopeMode:'all_sources',enabledProductIds:[10]},classifications=[];
+ const db=drizzle(pg),sent=[],created=[],logs=[],presentations=[];let orphan=true,settings={enabled:1,scopeMode:'all_sources',enabledProductIds:[10]},classifications=[];
  const storage={getActiveAiConversationByPhone:async()=>orphan?{id:99,storeId:91,orderId:null,isManual:0}:undefined,getAiSettings:async()=>settings,
  createOrder:async(order,items)=>{created.push({order,items});await pg.query('INSERT INTO orders(id,store_id,customer_phone,status,source) VALUES(500,$1,$2,$3,$4)',[order.storeId,order.customerPhone,order.status,order.source]);await pg.query('INSERT INTO order_items VALUES(500,$1)',[items[0].productId]);return {id:500};},getAiLogs:async()=>logs,createAiLog:async v=>logs.push(v),updateAiConversationLastMessage:async()=>{}};
  const a=source.indexOf('export async function handleIncomingMessage('),b=source.indexOf('/* ═',a);
  const handlerSource=source.slice(a,b).replace('export ','').replace('const { orders: ordersTable } = await import("@shared/schema");','const ordersTable=orders;').replace('const { and: drAnd, eq: drEq, inArray: drIn, desc: drDesc } = await import("drizzle-orm");','const {and:drAnd,eq:drEq,inArray:drIn,desc:drDesc}=orm;');
- const context={handleAiUpsell:async()=>null,recordDeliveryUpdateConsent:async()=>{},...entry,...scope,...guards,orderItems,FRIEND_ORDER_KEYWORDS:[],detectIntent:message=>guards.mediaRequest(message),detectGender:()=>null,getGenderAddress:()=>({friendly:'مرحبا'}),getOrderContext:async()=>({productImageUrls:['OWN_IMAGE'],productVideoUrls:[],productAudioUrls:[]}),answerProductEnquiry:async()=>'آه، الماكينة كاينة، الثمن ديالها 729 درهم.',db,storage,orders,products,aiConversations,orm,...orm,storeCanAutoConfirm:async()=>true,
+ const context={sendProductWelcomeMedia:async(...args)=>{presentations.push(args);return false;},handleAiUpsell:async()=>null,recordDeliveryUpdateConsent:async()=>{},...entry,...scope,...guards,orderItems,FRIEND_ORDER_KEYWORDS:[],detectIntent:message=>guards.mediaRequest(message),detectGender:()=>null,getGenderAddress:()=>({friendly:'مرحبا'}),getOrderContext:async()=>({productImageUrls:['OWN_IMAGE'],productVideoUrls:[],productAudioUrls:[]}),answerProductEnquiry:async()=>'آه، الماكينة كاينة، الثمن ديالها 729 درهم.',db,storage,orders,products,aiConversations,orm,...orm,storeCanAutoConfirm:async()=>true,
  detectProductMentionAI:async(message,names)=>{classifications.push({message,names});return null;},
  reserveAiOutreach:async(store,order,phone)=>({id:100,storeId:store,orderId:order,customerPhone:phone}),
  queueWhatsApp:async(...args)=>{sent.push(args);return true;},sendWhatsAppImage:async(...args)=>{sent.push(['image',...args]);return true;},sendWhatsAppFile:async()=>true,
  broadcastToStore(){},console:{log(){},warn(){},error(...e){throw Error(e.join(' '));}},Date};
  const handler=vm.runInNewContext(strip(handlerSource+';handleIncomingMessage'),context);
- return {pg,handler,sent,created,logs,classifications,setSettings:v=>settings={...settings,...v},setOrphan:v=>orphan=v};
+ return {pg,handler,sent,created,logs,presentations,classifications,setSettings:v=>settings={...settings,...v},setOrphan:v=>orphan=v};
 }
 test('real handler ignores private messages and disabled products without replies, orders or orphan prompts',async()=>{
  const f=await fixture();try{
@@ -76,8 +76,8 @@ test('real handler replaces an orphan chat with a qualified product order and pr
 });
 test('an ad product headline can qualify a generic prefilled greeting, but an unrecognized ad cannot',async()=>{
  const f=await fixture();try{
- f.setOrphan(false);await f.handler(91,'212601687137','سلام',false,'عرض ماكينة تنعيم الجدران');assert.equal(f.created.length,1);
- await f.handler(91,'212600000002','سلام',false,'Unknown ad');assert.equal(f.created.length,1);
+ f.setOrphan(false);await f.handler(91,'212601687137','سلام',false,'عرض ماكينة تنعيم الجدران');assert.equal(f.created.length,1);assert.deepEqual(f.presentations.map(a=>Array.from(a)),[[91,100]]);
+ await f.handler(91,'212600000002','سلام',false,'Unknown ad');assert.equal(f.created.length,1);assert.equal(f.presentations.length,1);
  }finally{await f.pg.close();}
 });
 
@@ -97,12 +97,12 @@ test('a historical order does not authorize replies to a fresh private chat',asy
  assert.equal(entry.salesOrderFollowUp('بغيت ماكينة تنعيم الجدران'),false);
  }finally{await f.pg.close();}});
 
-test('first product enquiry generates one grounded Darija answer rather than sending media and an information form',async()=>{
+test('first product enquiry keeps a grounded Darija answer while the presentation is handled separately',async()=>{
  const a=source.indexOf('async function answerProductEnquiry('),b=source.indexOf('export async function handleIncomingMessage(',a);
  const pa=source.indexOf('function buildStepPrompt('),pb=source.indexOf('/* ── Recovery system prompt',pa);
  const parseStart=source.indexOf('function parseAIDecision('),parseEnd=source.indexOf('/* ── WhatsApp message queue',parseStart);
  let request;
- const context={handleAiUpsell:async()=>null,recordDeliveryUpdateConsent:async()=>{},getOrderContext:async()=>({productName:'ماكينة تنعيم الجدران',stockQty:10,totalPrice:72900,orderSource:'whatsapp',descriptionDarija:'جوج بـ1400 درهم'}),storage:{getAiSettings:async()=>({})},getStoreName:async()=> 'Store',
+ const context={sendProductWelcomeMedia:async()=>false,handleAiUpsell:async()=>null,recordDeliveryUpdateConsent:async()=>{},getOrderContext:async()=>({productName:'ماكينة تنعيم الجدران',stockQty:10,totalPrice:72900,orderSource:'whatsapp',descriptionDarija:'جوج بـ1400 درهم'}),storage:{getAiSettings:async()=>({})},getStoreName:async()=> 'Store',
  detectGender:()=>null,getGenderAddress:()=>({formal:''}),JSON_OUTPUT_RULE:'Return JSON',VOICE_DARIJA_STYLE:'Answer as a short voice note',...guards,
  resolveAIClient:async()=>({model:'configured-model',client:{chat:{completions:{create:async body=>{request=body;return {choices:[{message:{content:JSON.stringify({reply:'آه، الماكينة كاينة، الثمن ديالها 729 درهم.'})}}]};}}}}}),};
  const api=vm.runInNewContext(strip(source.slice(pa,pb)+source.slice(parseStart,parseEnd)+source.slice(a,b)+';answerProductEnquiry'),context);

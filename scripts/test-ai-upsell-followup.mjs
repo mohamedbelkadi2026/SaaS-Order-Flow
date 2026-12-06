@@ -98,7 +98,7 @@ test('the real inbound handler answers the second-product question in voice and 
  const source=await read('server/ai-agent.ts'),a=source.indexOf('export async function handleIncomingMessage('),b=source.indexOf('/* ═',a);
  const logs=[],sent=[],orders={},orderItems={};
  const api=vm.runInNewContext(clean(source.slice(a,b))+';handleIncomingMessage',{
- ...guards,...scope,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
+ ...guards,...scope,sendProductWelcomeMedia:async()=>false,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
  storage:{getActiveAiConversationByPhone:async()=>({id:10,storeId:37,orderId:100,isManual:0}),getAiSettings:async()=>f.settings,getAiLogs:async()=>logs,createAiLog:async l=>logs.push(l),updateAiConversationLastMessage:async()=>{},updateConversationNeedsAttention:async()=>{}},
  db:{select:()=>({from:table=>({where:async()=>table===orders?[{source:'whatsapp'}]:[{productId:1}]})})},orders,orderItems,eq(){},and(){},
  storeCanAutoConfirm:async()=>true,detectProductMentionAI:async()=>null,answerAdditionalProductQuestion:async(_store,p)=>`آه، ${p.name} كاين بـ ${p.unitPrice/100} درهم.`,
@@ -168,7 +168,7 @@ for(const scenario of ['available','missing','failed'])test(`real inbound produc
  const source=await read('server/ai-agent.ts'),a=source.indexOf('export async function handleIncomingMessage('),b=source.indexOf('/* ═',a);
  const logs=[],images=[],replies=[],broadcasts=[],last=[],attention=[],orders={},orderItems={};let modelCalls=0;
  const api=vm.runInNewContext(clean(source.slice(a,b))+';handleIncomingMessage',{
- ...guards,...scope,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
+ ...guards,...scope,sendProductWelcomeMedia:async()=>false,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
  storage:{getActiveAiConversationByPhone:async()=>({id:10,storeId:37,orderId:100,isManual:0}),getAiSettings:async()=>f.settings,getAiLogs:async()=>logs,createAiLog:async l=>logs.push(l),updateAiConversationLastMessage:async(_id,m)=>last.push(m),updateConversationNeedsAttention:async()=>attention.push(true)},
  db:{select:()=>({from:table=>({where:async()=>table===orders?[{source:'whatsapp'}]:[{productId:1}]})})},orders,orderItems,eq(){},and(){},
  storeCanAutoConfirm:async()=>true,detectProductMentionAI:async()=>null,answerAdditionalProductQuestion:async()=>{modelCalls++;throw Error('Media must bypass the text model');},
@@ -238,7 +238,7 @@ test('real inbound shipped upsell logs and broadcasts the committed new order an
  await f.pg.exec("UPDATE orders SET status='expédié',track_number='TRK'");const source=await read('server/ai-agent.ts'),a=source.indexOf('export async function handleIncomingMessage('),b=source.indexOf('/* ═',a);
  const logs=[],sent=[],events=[],orders={},orderItems={};
  const api=vm.runInNewContext(clean(source.slice(a,b))+';handleIncomingMessage',{
- ...guards,...scope,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
+ ...guards,...scope,sendProductWelcomeMedia:async()=>false,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
  storage:{getActiveAiConversationByPhone:async()=>({id:10,storeId:37,orderId:100,isManual:0}),getAiSettings:async()=>f.settings,getAiLogs:async()=>logs,createAiLog:async l=>logs.push(l),updateAiConversationLastMessage:async()=>{},updateConversationNeedsAttention:async()=>{}},
  db:{select:()=>({from:table=>({where:async()=>table===orders?[{source:'whatsapp'}]:[{productId:1}]})})},orders,orderItems,eq(){},and(){},storeCanAutoConfirm:async()=>true,detectProductMentionAI:async()=>null,
  queueWhatsApp:async(...args)=>sent.push(args),broadcastToStore:(...args)=>events.push(args),Date,console:{log(){},warn(){},error(...e){throw Error(e.join(' '));}},

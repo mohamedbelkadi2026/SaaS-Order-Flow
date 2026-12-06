@@ -1,3 +1,4 @@
+import {sendProductWelcomeMedia} from './ai-product-welcome-media';
 import {handleAiUpsell} from './ai-upsell';
 import {followupSettings,runDeliveryFollowups,recordDeliveryUpdateConsent} from './ai-delivery-followup';
 import { currentMetaSender, withMetaSender, withoutMetaSender } from './meta-sender-context';
@@ -1472,9 +1473,10 @@ export async function handleIncomingMessage(
         conv = newConv;
 
         if (!mediaRequest(customerMessage) || requestsVoiceReply(customerMessage)) {
-        // The first inbound product question is a conversation, not a broadcast
-        // of every configured attachment followed by an order-information form.
+        // A qualified ad/product lead receives the configured presentation once,
+        // then a grounded answer to the actual question (not a delivery form).
         await storage.createAiLog({ storeId, orderId: newOrder.id, customerPhone, role: "user", message: customerMessage });
+        await sendProductWelcomeMedia(storeId,newConv.id).catch(err=>console.error(`[AI] Product presentation failed: ${err.message}`));
         const introMsg = await answerProductEnquiry(storeId, newOrder.id, newConv, customerMessage, voiceReply);
         await queueReply(storeId, customerPhone, introMsg);
         await storage.createAiLog({ storeId, orderId: newOrder.id, customerPhone, role: "assistant", message: introMsg });
@@ -1526,6 +1528,9 @@ export async function handleIncomingMessage(
       });
       return;
     }
+
+    const welcomeAttempted=await sendProductWelcomeMedia(storeId,conv.id).catch(err=>{console.error(`[AI] Product presentation failed: ${err.message}`);return false;});
+    if(welcomeAttempted && mediaRequest(customerMessage) && !requestsVoiceReply(customerMessage))return;
 
     if (conv.orderId && !FRIEND_ORDER_KEYWORDS.some(kw=>customerMessage.includes(kw))) {
       const logs=await storage.getAiLogs(storeId,conv.orderId);
