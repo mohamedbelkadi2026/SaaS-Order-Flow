@@ -98,7 +98,7 @@ test('the real inbound handler answers the second-product question in voice and 
  const source=await read('server/ai-agent.ts'),a=source.indexOf('export async function handleIncomingMessage('),b=source.indexOf('/* ═',a);
  const logs=[],sent=[],orders={},orderItems={};
  const api=vm.runInNewContext(clean(source.slice(a,b))+';handleIncomingMessage',{
- ...guards,...scope,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
+ ...guards,...scope,sendProductWelcomeMedia:async()=>false,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
  storage:{getActiveAiConversationByPhone:async()=>({id:10,storeId:37,orderId:100,isManual:0}),getAiSettings:async()=>f.settings,getAiLogs:async()=>logs,createAiLog:async l=>logs.push(l),updateAiConversationLastMessage:async()=>{},updateConversationNeedsAttention:async()=>{}},
  db:{select:()=>({from:table=>({where:async()=>table===orders?[{source:'whatsapp'}]:[{productId:1}]})})},orders,orderItems,eq(){},and(){},
  storeCanAutoConfirm:async()=>true,detectProductMentionAI:async()=>null,answerAdditionalProductQuestion:async(_store,p)=>`آه، ${p.name} كاين بـ ${p.unitPrice/100} درهم.`,
@@ -168,7 +168,7 @@ for(const scenario of ['available','missing','failed'])test(`real inbound produc
  const source=await read('server/ai-agent.ts'),a=source.indexOf('export async function handleIncomingMessage('),b=source.indexOf('/* ═',a);
  const logs=[],images=[],replies=[],broadcasts=[],last=[],attention=[],orders={},orderItems={};let modelCalls=0;
  const api=vm.runInNewContext(clean(source.slice(a,b))+';handleIncomingMessage',{
- ...guards,...scope,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
+ ...guards,...scope,sendProductWelcomeMedia:async()=>false,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
  storage:{getActiveAiConversationByPhone:async()=>({id:10,storeId:37,orderId:100,isManual:0}),getAiSettings:async()=>f.settings,getAiLogs:async()=>logs,createAiLog:async l=>logs.push(l),updateAiConversationLastMessage:async(_id,m)=>last.push(m),updateConversationNeedsAttention:async()=>attention.push(true)},
  db:{select:()=>({from:table=>({where:async()=>table===orders?[{source:'whatsapp'}]:[{productId:1}]})})},orders,orderItems,eq(){},and(){},
  storeCanAutoConfirm:async()=>true,detectProductMentionAI:async()=>null,answerAdditionalProductQuestion:async()=>{modelCalls++;throw Error('Media must bypass the text model');},
@@ -238,7 +238,7 @@ test('real inbound shipped upsell logs and broadcasts the committed new order an
  await f.pg.exec("UPDATE orders SET status='expédié',track_number='TRK'");const source=await read('server/ai-agent.ts'),a=source.indexOf('export async function handleIncomingMessage('),b=source.indexOf('/* ═',a);
  const logs=[],sent=[],events=[],orders={},orderItems={};
  const api=vm.runInNewContext(clean(source.slice(a,b))+';handleIncomingMessage',{
- ...guards,...scope,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
+ ...guards,...scope,sendProductWelcomeMedia:async()=>false,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
  storage:{getActiveAiConversationByPhone:async()=>({id:10,storeId:37,orderId:100,isManual:0}),getAiSettings:async()=>f.settings,getAiLogs:async()=>logs,createAiLog:async l=>logs.push(l),updateAiConversationLastMessage:async()=>{},updateConversationNeedsAttention:async()=>{}},
  db:{select:()=>({from:table=>({where:async()=>table===orders?[{source:'whatsapp'}]:[{productId:1}]})})},orders,orderItems,eq(){},and(){},storeCanAutoConfirm:async()=>true,detectProductMentionAI:async()=>null,
  queueWhatsApp:async(...args)=>sent.push(args),broadcastToStore:(...args)=>events.push(args),Date,console:{log(){},warn(){},error(...e){throw Error(e.join(' '));}},
@@ -247,4 +247,8 @@ test('real inbound shipped upsell logs and broadcasts the committed new order an
  const created=(await f.pg.query('SELECT * FROM orders WHERE id<>100')).rows[0];assert.ok(created);assert.equal(created.total_price,19900);
  assert.equal(logs.at(-1).orderId,created.id);assert.match(logs.at(-1).message,/تسجل طلب جديد/);
  assert.ok(events.some(e=>e[1]==='ORDER_STATUS_UPDATED'&&e[2].orderId===created.id));assert.ok(events.some(e=>e[1]==='ORDER_STATUS_UPDATED'&&e[2].orderId===100));
+ }finally{await f.pg.close();}});
+
+test('an ad referral identifies the second product even when a returning customer only sends salam',async()=>{const f=await fixture();try{
+ const r=await f.upsell.handleAiUpsell(37,10,'سلام','',f.settings,async()=>null,'عرض الشاحن');assert.equal(r.product.id,2);assert.equal(r.applied,undefined);assert.equal((await f.pg.query('SELECT count(*) AS n FROM order_items')).rows[0].n,1);
  }finally{await f.pg.close();}});

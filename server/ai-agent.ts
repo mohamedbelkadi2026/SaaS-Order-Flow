@@ -1,3 +1,4 @@
+import {sendProductWelcomeMedia} from './ai-product-welcome-media';
 import {handleAiUpsell} from './ai-upsell';
 import {followupSettings,runDeliveryFollowups,recordDeliveryUpdateConsent} from './ai-delivery-followup';
 import { currentMetaSender, withMetaSender, withoutMetaSender } from './meta-sender-context';
@@ -1472,9 +1473,10 @@ export async function handleIncomingMessage(
         conv = newConv;
 
         if (!mediaRequest(customerMessage) || requestsVoiceReply(customerMessage)) {
-        // The first inbound product question is a conversation, not a broadcast
-        // of every configured attachment followed by an order-information form.
+        // A qualified ad/product lead receives the configured presentation once,
+        // then a grounded answer to the actual question (not a delivery form).
         await storage.createAiLog({ storeId, orderId: newOrder.id, customerPhone, role: "user", message: customerMessage });
+        await sendProductWelcomeMedia(storeId,newConv.id).catch(err=>console.error(`[AI] Product presentation failed: ${err.message}`));
         const introMsg = await answerProductEnquiry(storeId, newOrder.id, newConv, customerMessage, voiceReply);
         await queueReply(storeId, customerPhone, introMsg);
         await storage.createAiLog({ storeId, orderId: newOrder.id, customerPhone, role: "assistant", message: introMsg });
@@ -1527,16 +1529,23 @@ export async function handleIncomingMessage(
       return;
     }
 
+    const welcomeAttempted=await sendProductWelcomeMedia(storeId,conv.id).catch(err=>{console.error(`[AI] Product presentation failed: ${err.message}`);return false;});
+    if(welcomeAttempted && mediaRequest(customerMessage) && !requestsVoiceReply(customerMessage))return;
+
     if (conv.orderId && !FRIEND_ORDER_KEYWORDS.some(kw=>customerMessage.includes(kw))) {
       const logs=await storage.getAiLogs(storeId,conv.orderId);
       const lastQuestion=logs.filter(l=>l.role==='assistant').at(-1)?.message || '';
       const extra=await handleAiUpsell(storeId,conv.id,customerMessage,lastQuestion,replySettings,
-        (message,names,current)=>detectProductMentionAI(message,names,current,storeId));
+        (message,names,current)=>detectProductMentionAI(message,names,current,storeId),adProductHint);
       if(extra){
         const previousOrderId=conv.orderId;
         if(extra.appliedOrderId)conv.orderId=extra.appliedOrderId;
         if(extra.appliedConversationId)conv.id=extra.appliedConversationId;
         let reply=extra.reply;
+        if(!reply && extra.product){
+          const presented=await sendProductWelcomeMedia(storeId,conv.id,extra.product.id).catch(err=>{console.error(`[AI] Product presentation failed: ${err.message}`);return false;});
+          if(presented && extra.media)return;
+        }
         if(!reply && extra.media && extra.product){
           const p=extra.product;
           const urls=extra.media==='image'?(p.whatsapp_image_urls?.length?p.whatsapp_image_urls:[p.whatsapp_image_url || p.image_url].filter(Boolean)):extra.media==='video'?(p.whatsapp_video_urls?.length?p.whatsapp_video_urls:[p.whatsapp_video_url].filter(Boolean)):(p.whatsapp_audio_urls?.length?p.whatsapp_audio_urls:[p.whatsapp_audio_url].filter(Boolean));
