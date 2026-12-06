@@ -18,6 +18,12 @@ export function explicitConfirmation(message:string):boolean {
  if(mediaRequest(message) || /[?؟]/.test(message) || new RegExp("(?:^| )(?:لا|ماشي|non|not|no|wach|واش|شنو|كيفاش|فين)(?: |$)","u").test(s))return false;
  return new RegExp("^(?:تأكيد الطلب|تاكيد الطلب|نعم|اه|آه|واخا|واخا اكد|صافي اكد|اكد الطلب|اكد ليا الطلب|(?:صافي )?(?:غير )?(?:اكد|أكد|اكدلي|اكد ليا) (?:الطلب|الطلبية|طلبية|طلبيه|طلبلي)|oui|yes|ok|okay|ah|wakha|confirmer|confirm|je confirme|je confirme la commande|اوافق)(?: (?:شكرا|merci|svp))?$","u").test(s);
 }
+/** Only the transactional upsell handler may acknowledge a saved addition. */
+export function unverifiedAdditionClaim(reply:string):boolean {
+ const s=norm(reply);
+ return /(?:تم|راه|راها|لقد)\s*(?:اضافة|ضاف|تزاد|ضفنا)|(?:تزاد|اضفنا|ضفنا|زدنا|زدتها|زدناها|زدته|ضفتها|ضفتو|تمت اضافة)|تسجل.{0,12}طلب جديد|طلب جديد.{0,12}تسجل|(?:added|ajout[eé])/.test(s)
+  && !/(?:ما|لم|لن|مش|مانا|ماشي)\s*(?:تزاد|تسجل|اضفنا|ضفنا|زدنا|زدتها|زدناها|زدته|ضفتها|ضفتو|تمت|تم)|(?:ما تزاد|ما تسجل)/.test(s);
+}
 export function unverifiedConfirmationClaim(reply:string):boolean {
  return /(?:تأكدات|تاكدات|(?:الطلب|طلبك|الكوموند|الطلبية).{0,25}(?:تأكد|تاكد)|تم تأكيد|commande.*confirm[eé])/i.test(reply);
 }
