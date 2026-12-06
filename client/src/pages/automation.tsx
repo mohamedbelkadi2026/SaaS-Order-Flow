@@ -1895,35 +1895,40 @@ function WhatsappTab() {
 
   /* ── Auto-send settings ─────────────────────────────────────── */
   const [autoSettings, setAutoSettings] = useState({ aiConfirmation: false, recoveryMessages: false, marketingAuto: false });
+  const [settingsLoading, setSettingsLoading] = useState(true);
+  const [settingsLoadError, setSettingsLoadError] = useState(false);
   const [settingsSaving, setSettingsSaving] = useState(false);
 
   useEffect(() => {
-    fetch('/api/whatsapp/auto-settings', { credentials: 'include' })
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { if (d) setAutoSettings(d); })
-      .catch(() => {});
+    const controller = new AbortController();
+    fetch('/api/whatsapp/auto-settings', { credentials: 'include', signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error('Chargement impossible');
+        const saved = await response.json();
+        if (!controller.signal.aborted) setAutoSettings(saved);
+      })
+      .catch(() => { if (!controller.signal.aborted) setSettingsLoadError(true); })
+      .finally(() => { if (!controller.signal.aborted) setSettingsLoading(false); });
+    return () => controller.abort();
   }, []);
 
-  const saveAutoSettings = async (next: typeof autoSettings) => {
+  const toggleSetting = async (key: keyof typeof autoSettings) => {
     setSettingsSaving(true);
     try {
-      await fetch('/api/whatsapp/auto-settings', {
+      const response = await fetch('/api/whatsapp/auto-settings', {
         method: 'POST', credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(next),
+        body: JSON.stringify({ [key]: !autoSettings[key] }),
       });
-      setAutoSettings(next);
+      if (!response.ok) throw new Error('Sauvegarde impossible');
+      const { aiConfirmation, recoveryMessages, marketingAuto } = await response.json();
+      setAutoSettings({ aiConfirmation, recoveryMessages, marketingAuto });
       toast({ title: 'Paramètres sauvegardés' });
     } catch {
       toast({ title: 'Erreur de sauvegarde', variant: 'destructive' });
     } finally {
       setSettingsSaving(false);
     }
-  };
-
-  const toggleSetting = (key: keyof typeof autoSettings) => {
-    const next = { ...autoSettings, [key]: !autoSettings[key] };
-    saveAutoSettings(next);
   };
 
   /* ── Pairing code method toggle (phone is primary) ─────────── */
@@ -2088,8 +2093,12 @@ function WhatsappTab() {
       <div className="flex items-center gap-2 mb-1">
         <Zap className="w-4 h-4" style={{ color: GOLD }} />
         <span className="text-sm font-bold text-zinc-800">Envoi automatique WhatsApp</span>
-        {settingsSaving && <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400 ml-auto" />}
+        {(settingsLoading || settingsSaving) && <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400 ml-auto" />}
       </div>
+
+      {settingsLoadError && <p role="alert" className="text-xs text-red-600">
+        Impossible de charger les paramètres WhatsApp. Actualisez la page.
+      </p>}
 
       {(
         [
@@ -2104,7 +2113,9 @@ function WhatsappTab() {
             key={key}
             data-testid={`toggle-${key}`}
             onClick={() => toggleSetting(key)}
-            disabled={settingsSaving}
+            disabled={settingsLoading || settingsLoadError || settingsSaving}
+            role="switch"
+            aria-checked={on}
             className={cn(
               "w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-all border",
               on
@@ -2860,7 +2871,7 @@ function AiLiveMonitoringTab() {
     if (needsAttn) return "#ef4444";
     if (isLong) return "#d97706"; // amber — long conv
     if (s === "confirmed") return "#22c55e";
-    if (s === "cancelled") return "#ef4444";
+    if (s === "cancelled" || s === "send_failed") return "#ef4444";
     if (s === "manual") return GOLD;
     return NAVY;
   };
@@ -2870,6 +2881,7 @@ function AiLiveMonitoringTab() {
     if (isLong) return "Long 🕐";
     if (s === "confirmed") return "Confirmé ✅";
     if (s === "cancelled") return "Annulé ❌";
+    if (s === "send_failed") return "Échec de l’envoi";
     if (s === "manual") return "Manuel 👤";
     return "En cours 🤖";
   };

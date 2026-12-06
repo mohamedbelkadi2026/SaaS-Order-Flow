@@ -92,6 +92,7 @@ export default function LpView() {
   });
 
   const [form, setForm] = useState({ customerName: "", customerPhone: "", customerCity: "", customerAddress: "" });
+  const [whatsappConfirmationOptIn, setWhatsappConfirmationOptIn] = useState(false);
   const [qty, setQty] = useState(1);
   const [done, setDone] = useState(false);
 
@@ -314,12 +315,18 @@ export default function LpView() {
                 </div>
               ))}
 
+              <label style={{ display: "block", color: T.text, fontSize: 13, marginBottom: 14 }}>
+                <input type="checkbox" checked={whatsappConfirmationOptIn}
+                  onChange={event => setWhatsappConfirmationOptIn(event.target.checked)} />
+                {' '}J’accepte de recevoir la confirmation de cette commande sur WhatsApp.
+              </label>
+
               {submit.isError && (
                 <p style={{ color: "#ef4444", fontSize: 13, marginBottom: 12 }}>{(submit.error as any)?.toString() || "Erreur."}</p>
               )}
 
               <button
-                onClick={() => { if (!form.customerName || !form.customerPhone) return; submit.mutate({ ...form, quantity: qty }); }}
+                onClick={() => { if (!form.customerName || !form.customerPhone) return; submit.mutate({ ...form, quantity: qty, whatsappConfirmationOptIn }); }}
                 disabled={submit.isPending || !form.customerName || !form.customerPhone}
                 data-testid="button-lp-submit-order"
                 style={{ width: "100%", padding: "18px", border: "none", borderRadius: 14, background: submit.isPending ? "#555" : T.btn, color: T.btnTxt, fontWeight: 900, fontSize: 18, cursor: submit.isPending || !form.customerName || !form.customerPhone ? "not-allowed" : "pointer", textTransform: "uppercase", letterSpacing: ".06em", boxShadow: `0 8px 32px ${T.accent}55`, marginBottom: 12, transition: "background .2s" }}>
@@ -333,7 +340,7 @@ export default function LpView() {
               <div style={{ fontSize: 72, marginBottom: 18 }}>🎉</div>
               <h2 style={{ color: "#10b981", fontSize: 26, fontWeight: 900, margin: "0 0 10px" }}>Commande Confirmée !</h2>
               <p style={{ color: T.text, fontSize: 15, lineHeight: 1.65, margin: "0 0 12px" }}>
-                Shukran bzzaf ! Notre équipe va vous contacter sur WhatsApp pour confirmer la livraison.
+                Shukran bzzaf ! Votre commande a bien été reçue.
               </p>
               <p style={{ color: T.muted, fontSize: 13, margin: 0 }}>📞 Gardez votre téléphone à portée de main.</p>
             </div>

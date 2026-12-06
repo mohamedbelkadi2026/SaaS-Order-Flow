@@ -172,6 +172,7 @@ export const orders = pgTable("orders", {
   orderNumber: text("order_number").notNull(),
   customerName: text("customer_name").notNull(),
   customerPhone: text("customer_phone").notNull(),
+  whatsappConfirmationConsent: jsonb("whatsapp_confirmation_consent").$type<{ phone: string; recordedAt: string } | null>(),
   customerAddress: text("customer_address"),
   customerCity: text("customer_city"),
   status: text("status").notNull().default('nouveau'),
@@ -846,7 +847,7 @@ export const insertStoreSchema = createInsertSchema(stores).omit({ id: true, cre
 export const insertUserSchema = createInsertSchema(users).omit({ id: true, createdAt: true });
 export const insertProductSchema = createInsertSchema(products).omit({ id: true, createdAt: true });
 export const insertProductVariantSchema = createInsertSchema(productVariants).omit({ id: true });
-export const insertOrderSchema = createInsertSchema(orders).omit({ id: true, createdAt: true });
+export const insertOrderSchema = createInsertSchema(orders).omit({ id: true, createdAt: true, whatsappConfirmationConsent: true });
 export const insertOrderItemSchema = createInsertSchema(orderItems).omit({ id: true });
 export const insertAdSpendSchema = createInsertSchema(adSpendTracking).omit({ id: true, createdAt: true });
 export const insertAdSpendNewSchema = createInsertSchema(adSpend).omit({ id: true, createdAt: true });
@@ -866,7 +867,8 @@ export type InsertUser = z.infer<typeof insertUserSchema>;
 export type Product = typeof products.$inferSelect;
 export type InsertProduct = z.infer<typeof insertProductSchema>;
 export type Order = typeof orders.$inferSelect;
-export type InsertOrder = z.infer<typeof insertOrderSchema>;
+export type InsertOrder = z.infer<typeof insertOrderSchema> &
+  Pick<typeof orders.$inferInsert, "whatsappConfirmationConsent">;
 export type OrderItem = typeof orderItems.$inferSelect;
 export type InsertOrderItem = z.infer<typeof insertOrderItemSchema>;
 export type AdSpendEntry = typeof adSpendTracking.$inferSelect;
@@ -1148,6 +1150,13 @@ export const whatsappSessions = pgTable("whatsapp_sessions", {
 export type WhatsappSession = typeof whatsappSessions.$inferSelect;
 
 // ─── AI Settings per Store ─────────────────────────────────────────────────
+export const whatsappAutoSettings = pgTable("whatsapp_auto_settings", {
+  storeId: integer("store_id").primaryKey().references(() => stores.id, { onDelete: "cascade" }),
+  aiConfirmation: boolean("ai_confirmation"),
+  recoveryMessages: boolean("recovery_messages").notNull().default(false),
+  marketingAuto: boolean("marketing_auto").notNull().default(false),
+});
+
 export const aiSettings = pgTable("ai_settings", {
   id: serial("id").primaryKey(),
   storeId: integer("store_id").references(() => stores.id).notNull().unique(),

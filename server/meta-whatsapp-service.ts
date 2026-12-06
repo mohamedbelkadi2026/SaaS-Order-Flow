@@ -144,16 +144,24 @@ async function rememberMetaAuthFailure(connection:MetaConnection|null,error:unkn
  await pool.query(`UPDATE meta_whatsapp_connections SET token_valid=false,token_checked_at=now()
   WHERE store_id=$1 AND token_cipher=$2 AND phone_number_id=$3`,[connection.store_id,connection.token_cipher,connection.phone_number_id]).catch(()=>{});
 }
-export async function sendMetaMessage(storeId:number,phone:string,payload:Record<string,unknown>,outcome:MetaOutcome={}):Promise<boolean> {
+export async function sendMetaMessage(storeId:number,phone:string,payload:Record<string,unknown>,outcome:MetaOutcome={}, confirmationOrderId?:number):Promise<boolean> {
  let rowId:number|undefined,connection:MetaConnection|null=null;
  try {
   connection=await getMetaConnection(storeId);
-  if(connection && !currentMetaSender(storeId))return withMetaSender(storeId,connection.phone_number_id,()=>sendMetaMessage(storeId,phone,payload,outcome));
+  if(connection && !currentMetaSender(storeId))return withMetaSender(storeId,connection.phone_number_id,()=>sendMetaMessage(storeId,phone,payload,outcome,confirmationOrderId));
   if (!connection?.active) throw new Error('Connexion WhatsApp officielle désactivée. Reconnectez ce magasin.');
   const recipient=metaPhone(phone);
   if(!outcome.requestKey && await metaInboxPaused(storeId,recipient)){outcome.error='Réponse automatique en pause pendant la prise en charge manuelle.';return false;}
-  if (payload.type==='template' && !(await pool.query('SELECT 1 FROM meta_whatsapp_consents WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3',[storeId,recipient,connection.phone_number_id])).rowCount) {
-   outcome.error='Enregistrez l’accord du destinataire avant le premier message WhatsApp.';return false;
+  if (payload.type==='template') {
+   const checkoutConsent = confirmationOrderId !== undefined && (await pool.query(
+    `SELECT 1 FROM orders WHERE id=$1 AND store_id=$2 AND status='nouveau'
+      AND whatsapp_confirmation_consent->>'phone'=$3
+      AND regexp_replace(customer_phone, '[^0-9]', '', 'g') IN ($3, CASE WHEN $3 ~ '^212[0-9]{9}$' THEN '0' || substring($3 from 4) END)`,
+    [confirmationOrderId, storeId, recipient],
+   )).rowCount;
+   if (!checkoutConsent && !(await pool.query('SELECT 1 FROM meta_whatsapp_consents WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3',[storeId,recipient,connection.phone_number_id])).rowCount) {
+    outcome.error='Enregistrez l’accord du destinataire avant le premier message WhatsApp.';return false;
+   }
   }
   if (payload.type!=='template' && !await metaWindowOpen(storeId,recipient)) {
    outcome.error='La fenêtre WhatsApp de 24 h est fermée. Envoyez le modèle de confirmation approuvé.';return false;
@@ -190,16 +198,16 @@ export async function sendMetaMessage(storeId:number,phone:string,payload:Record
   return false;
  }
 }
-export async function sendMetaOrderTemplate(storeId:number,phone:string,parameters:string[],outcome:MetaOutcome={}):Promise<boolean> {
+export async function sendMetaOrderTemplate(storeId:number,phone:string,parameters:string[],outcome:MetaOutcome={}, confirmationOrderId?:number):Promise<boolean> {
  const c=await getMetaConnection(storeId);
- if(c && !currentMetaSender(storeId))return withMetaSender(storeId,c.phone_number_id,()=>sendMetaOrderTemplate(storeId,phone,parameters,outcome));
+ if(c && !currentMetaSender(storeId))return withMetaSender(storeId,c.phone_number_id,()=>sendMetaOrderTemplate(storeId,phone,parameters,outcome,confirmationOrderId));
  if(!c?.active){outcome.error='Connexion Meta absente ou désactivée.';return false;}
  // Check approval, language and expected shape before a business-initiated send.
  try {
   const templates=await metaGraph(decrypt(c.token_cipher),`${c.waba_id}/message_templates?name=${encodeURIComponent(c.template_name)}&limit=100`);
   const template=templates.data?.find((t:any)=>t.name===c.template_name && t.language===c.template_language && usableMetaOrderTemplate(t));
   if(!template){outcome.error='Le modèle de confirmation doit être approuvé par Meta avant le premier envoi.';return false;}
-  return await sendMetaMessage(storeId,phone,metaTemplate(parameters,c.template_name,c.template_language),outcome);
+  return await sendMetaMessage(storeId,phone,metaTemplate(parameters,c.template_name,c.template_language),outcome,confirmationOrderId);
  }catch(error){await rememberMetaAuthFailure(c,error);outcome.error=error instanceof MetaApiError?error.message:'Impossible de vérifier le modèle Meta.';return false;}
 }
 const MEDIA_TYPES:Record<string,[string,string]>={webp:['image','image/webp'],gif:['image','image/gif'],wav:['audio','audio/wav'],webm:['video','video/webm'],mov:['video','video/quicktime'],'3gp':['video','video/3gpp'],jpg:['image','image/jpeg'],jpeg:['image','image/jpeg'],png:['image','image/png'],mp3:['audio','audio/mpeg'],m4a:['audio','audio/mp4'],aac:['audio','audio/aac'],ogg:['audio','audio/ogg'],opus:['audio','audio/ogg'],amr:['audio','audio/amr'],mp4:['video','video/mp4'],pdf:['document','application/pdf']};

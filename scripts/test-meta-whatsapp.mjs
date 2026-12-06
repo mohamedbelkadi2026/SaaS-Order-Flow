@@ -88,7 +88,8 @@ test('credential expiry is distinct from customer service windows and unknown is
 test('Cloud API isolation, 24-hour window, acknowledgement, failures, upload ownership and signed webhook dedupe',async()=>{
  const pg=new PGlite(),disk=await mkdtemp(path.join(tmpdir(),'meta-wa-'));
  try{
- await pg.exec('CREATE TABLE stores(id integer PRIMARY KEY);CREATE TABLE orders(id integer PRIMARY KEY);INSERT INTO stores VALUES(91),(92);INSERT INTO orders VALUES(1);');
+ await pg.exec("CREATE TABLE stores(id integer PRIMARY KEY);CREATE TABLE orders(id integer PRIMARY KEY,store_id integer,status text,customer_phone text);INSERT INTO stores VALUES(91),(92);INSERT INTO orders(id,store_id,status,customer_phone) VALUES(1,91,'nouveau','06 12 34 56 78');");
+ await pg.exec(await read('migrations/2026_12_06_whatsapp_checkout_consent.sql'));
  await pg.exec(META_WHATSAPP_SCHEMA_SQL);await pg.exec('CREATE TABLE ai_logs(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,role text,message text);');await pg.exec(META_WHATSAPP_SCHEMA_SQL);await migrateMetaFixture(pg);
  const pool={query:async(sql,args)=>{if(sql.startsWith('SELECT pg_advisory_xact_lock'))return {rows:[],rowCount:0};const r=await pg.query(sql,args);return {...r,rowCount:r.affectedRows || r.rows.length};}};
  pool.connect=async()=>({...pool,release(){}});
@@ -138,6 +139,21 @@ test('Cloud API isolation, 24-hour window, acknowledgement, failures, upload own
  await pool.query("INSERT INTO meta_whatsapp_consents(store_id,phone,source,phone_number_id) VALUES(92,'212612345678','owner_test_consent','222222')");
  assert.equal(await service.sendMetaOrderTemplate(92,'0612345678',parameters),true);
  assert.equal(requests.at(-1).options.body.type,'template');assert.equal(requests.at(-1).token,'token-92');
+ const checkout = vm.runInNewContext(clean(await read('server/whatsapp-checkout-consent.ts'))+'\n({checkoutWhatsAppConsent,webhookWhatsAppConsent})',context);
+ const key='whatsapp_confirmation_opt_in';
+ for (const invalid of [undefined,false,'false','no','anything']) assert.equal(checkout.checkoutWhatsAppConsent(invalid,'0612345678'),null);
+ assert.equal(checkout.webhookWhatsAppConsent({[key]:'yes',meta_data:[{key,value:'no'}]},'0612345678'),null);
+ const consent=checkout.webhookWhatsAppConsent({meta_data:[{key,value:'yes'}]},'0612345678');
+ assert.equal(consent.phone,'212612345678');
+ await pool.query('UPDATE orders SET whatsapp_confirmation_consent=$1 WHERE id=1',[JSON.stringify(consent)]);
+ assert.equal(await service.sendMetaOrderTemplate(91,'0612345678',parameters,{},1),true);
+ assert.equal(requests.at(-1).endpoint,'111111/messages');
+ assert.equal(await service.sendMetaOrderTemplate(91,'0612345678',parameters),false);
+ assert.equal(await service.sendMetaOrderTemplate(92,'0612345678',parameters,{},1),true); // its pre-existing consent still applies
+ assert.equal(await service.sendMetaOrderTemplate(92,'0612345680',parameters,{},1),false);
+ await pool.query("UPDATE orders SET customer_phone='0612345680' WHERE id=1");
+ assert.equal(await service.sendMetaOrderTemplate(91,'0612345678',parameters,{},1),false);
+ assert.equal(await service.sendMetaOrderTemplate(91,'0612345680',parameters,{},1),false);
  const outcome={};assert.equal(await service.sendMetaMessage(91,'0612345678',{type:'text',text:{body:'hello'}},outcome),false);assert.match(outcome.error,/24 h/);
  await pool.query("INSERT INTO meta_whatsapp_windows(store_id,phone,last_customer_message_at,phone_number_id) VALUES(91,'212612345678',now(),'111111')");
  const accepted={};assert.equal(await service.sendMetaMessage(91,'0612345678',{type:'text',text:{body:'hello'}},accepted),true);

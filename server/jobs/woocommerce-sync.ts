@@ -1,3 +1,4 @@
+import { webhookWhatsAppConsent } from "../whatsapp-checkout-consent";
 import { storage } from "../storage";
 import { db } from "../db";
 import { orderItems } from "@shared/schema";
@@ -154,6 +155,7 @@ async function syncWooCommerceStore(integration: any) {
         orderNumber,
         customerName,
         customerPhone,
+        whatsappConfirmationConsent: webhookWhatsAppConsent(wcOrder, customerPhone),
         customerAddress,
         customerCity,
         rawProductName: wooProductName,

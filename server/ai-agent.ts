@@ -1,3 +1,4 @@
+import { getWaAutoSettings } from "./whatsapp-auto-settings";
 import {sendProductWelcomeMedia} from './ai-product-welcome-media';
 import {handleAiUpsell} from './ai-upsell';
 import {followupSettings,runDeliveryFollowups,recordDeliveryUpdateConsent} from './ai-delivery-followup';
@@ -1129,6 +1130,7 @@ async function triggerAIForNewOrderInner(
   productId?: number | null,
   retry = false,
 ): Promise<void> {
+  if (!retry && !(await getWaAutoSettings(storeId)).aiConfirmation) return;
   console.log(`[WEBHOOK]: New order received for ${customerName} | Order #${orderId} | Store: ${storeId}`);
 
   if (!(await storeCanAutoConfirm(storeId))) {
@@ -1189,7 +1191,7 @@ async function triggerAIForNewOrderInner(
     const buttonsAccepted = needsTemplate ? await sendMetaOrderTemplate(storeId,customerPhone,[
       storeName,customerName || "—",customerPhone,orderRow.customerCity || "—",orderRow.customerAddress || "—",
       productLabel || orderRow.rawProductName || "—",String(orderRow.rawQuantity || 1),((orderRow.totalPrice || 0)/100).toFixed(2),
-    ],buttonOutcome) : await sendWhatsAppButtons(customerPhone, firstMessage, [
+    ],buttonOutcome,orderId) : await sendWhatsAppButtons(customerPhone, firstMessage, [
       { id: "confirm", text: "تأكيد الطلب" },
       { id: "edit", text: "تعديل المعلومات" },
       { id: "cancel", text: "إلغاء الطلب" },
