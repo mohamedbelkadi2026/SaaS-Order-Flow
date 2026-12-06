@@ -126,6 +126,16 @@ let busy=false;
 export async function runDeliveryFollowups(){
  if(busy)return;busy=true;
  try{
+  // Refresh approval independently of parcel events so the UI does not stay
+  // pending forever when Meta approves before the next shipment.
+  const refresh=(await pool.query(`SELECT f.store_id,f.phone_number_id FROM meta_delivery_followup_settings f
+   JOIN meta_whatsapp_connections m ON m.store_id=f.store_id AND m.phone_number_id=f.phone_number_id AND m.active=true
+   WHERE f.enabled=true AND (f.checked_at IS NULL OR f.checked_at<now()-interval '5 minutes')
+   AND (f.checked_at IS NULL OR EXISTS(SELECT 1 FROM jsonb_each_text(f.templates) t WHERE t.value IN ('PENDING','UNKNOWN','ERROR')))
+   ORDER BY f.checked_at NULLS FIRST LIMIT 1`)).rows;
+  for(const setting of refresh)await withMetaSender(setting.store_id,setting.phone_number_id,async()=>{
+   const c=await getMetaConnection(setting.store_id);if(c?.active)await prepareDeliveryFollowupTemplates(c);
+  });
   const rows=(await pool.query(`SELECT o.*,f.phone_number_id,f.enabled_at FROM orders o
    JOIN LATERAL (SELECT c.meta_phone_number_id FROM ai_conversations c WHERE c.store_id=o.store_id AND c.order_id=o.id AND c.meta_phone_number_id IS NOT NULL ORDER BY c.id DESC LIMIT 1) c ON true
    JOIN meta_delivery_followup_settings f ON f.store_id=o.store_id AND f.phone_number_id=c.meta_phone_number_id AND f.enabled=true
