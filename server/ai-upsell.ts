@@ -99,7 +99,10 @@ export async function handleAiUpsell(storeId:number,conversationId:number,messag
  const unitPrice=variant?variant.selling_price:(product.whatsapp_price ?? product.selling_price);
  const quantity=requestedQuantity(message) || 1;
  const agreesToOffer=explicitConfirmation(message) && !!state && !state.pending && !state.last_applied && /(?:نزيد|نضيف|ajout|add)/.test(norm(lastQuestion));
- const wantsAdd=agreesToOffer || asksToAddProduct(message) || (!!state?.awaiting_variant && selected.length===1);
+ // Attachment requests are enquiries, even when phrased as ‘بغيت صورة’.
+ const attachment=mediaRequest(message);
+ const requestedMedia=requestsVoiceReply(message)?null:attachment==='image'?attachment:(/(?:صيفط|صور|وريني|send|sift|sft|عندك.*(?:صورة|فيديو|تسجيل))/.test(text) || text.split(' ').length<=2)?attachment:null;
+ const wantsAdd=!requestedMedia && (agreesToOffer || asksToAddProduct(message) || (!!state?.awaiting_variant && selected.length===1));
  let pending:any=null,reply:string|undefined;
  if(wantsAdd){
   if(!editable(order))reply='الطلب الأول دخل للتوصيل وما نقدرش نزيدو عليه دابا. نقدر نخلي الفريق يراجع معاك طلب منفصل إلا بغيتي.';
@@ -113,5 +116,5 @@ export async function handleAiUpsell(storeId:number,conversationId:number,messag
  }
  await pool.query(`INSERT INTO ai_upsell_state(store_id,conversation_id,order_id,product_id,variant_id,pending,awaiting_variant,updated_at) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,now())
  ON CONFLICT(store_id,conversation_id) DO UPDATE SET order_id=excluded.order_id,product_id=excluded.product_id,variant_id=excluded.variant_id,pending=excluded.pending,awaiting_variant=excluded.awaiting_variant,last_applied=false,updated_at=now()`,[storeId,conversationId,order.id,product.id,variant?.id || null,pending?JSON.stringify(pending):null,wantsAdd&&variants.length>1&&!variant]);
- return {reply,product:{...product,variants,stock,unitPrice},media:requestsVoiceReply(message)?null:(/(?:صيفط|صور|وريني|send|sift|sft|عندك.*(?:صورة|فيديو|تسجيل))/.test(text) || text.split(' ').length<=2)?mediaRequest(message):null};
+ return {reply,product:{...product,variants,stock,unitPrice},media:requestedMedia};
 }

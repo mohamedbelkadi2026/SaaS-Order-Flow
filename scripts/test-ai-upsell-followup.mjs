@@ -147,3 +147,40 @@ test('template approval checks refresh in the background even when no delivery e
  await f.follow.runDeliveryFollowups();assert.equal(f.sent.length,0);assert.equal(f.calls.filter(c=>c.options).length,4);
  const settings=(await f.pg.query('SELECT templates,checked_at FROM meta_delivery_followup_settings')).rows[0];assert.equal(settings.templates.shipped,'PENDING');assert.ok(Date.now()-new Date(settings.checked_at).getTime()<60000);
  }finally{await f.pg.close();}});
+
+test('additional-product photos follow the selected product across Darija, Arabizi and French requests without adding an order line',async()=>{const f=await fixture();try{
+ await f.say('واش عندكم الشاحن؟');
+ for(const message of ['امكن تصفت ليا شي تصويرة ديالها','بغيت صورة ديالها','sft liya tswira dyalha','une photo svp','صورتها','وريني التصاور']){
+  const r=await f.say(message);assert.equal(r.product.id,2,message);assert.equal(r.media,'image',message);assert.equal(r.reply,undefined,message);
+ }
+ assert.equal((await f.say('جاوبني أوديو ما كنعرفش نقرا')).media,null);
+ assert.equal((await f.pg.query('SELECT count(*) AS n FROM order_items')).rows[0].n,1);
+ assert.equal((await f.pg.query('SELECT total_price FROM orders')).rows[0].total_price,74900);
+ }finally{await f.pg.close();}});
+
+for(const scenario of ['available','missing','failed'])test(`real inbound product-image request: ${scenario} media`,async()=>{const f=await fixture();try{
+ await f.pg.exec('ALTER TABLE products ADD COLUMN whatsapp_image_urls jsonb');
+ if(scenario!=='missing')await f.pg.query('UPDATE products SET whatsapp_image_urls=$1::jsonb WHERE id=2',[JSON.stringify(['https://shop.example/charger-1.jpg','https://shop.example/charger-2.jpg','https://shop.example/charger-1.jpg'])]);
+ await f.say('واش عندكم الشاحن؟');
+ const source=await read('server/ai-agent.ts'),a=source.indexOf('export async function handleIncomingMessage('),b=source.indexOf('/* ═',a);
+ const logs=[],images=[],replies=[],broadcasts=[],last=[],attention=[],orders={},orderItems={};let modelCalls=0;
+ const api=vm.runInNewContext(clean(source.slice(a,b))+';handleIncomingMessage',{
+ ...guards,...scope,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
+ storage:{getActiveAiConversationByPhone:async()=>({id:10,storeId:37,orderId:100,isManual:0}),getAiSettings:async()=>f.settings,getAiLogs:async()=>logs,createAiLog:async l=>logs.push(l),updateAiConversationLastMessage:async(_id,m)=>last.push(m),updateConversationNeedsAttention:async()=>attention.push(true)},
+ db:{select:()=>({from:table=>({where:async()=>table===orders?[{source:'whatsapp'}]:[{productId:1}]})})},orders,orderItems,eq(){},and(){},
+ storeCanAutoConfirm:async()=>true,detectProductMentionAI:async()=>null,answerAdditionalProductQuestion:async()=>{modelCalls++;throw Error('Media must bypass the text model');},
+ sendWhatsAppImage:async(...args)=>{images.push(args);return scenario==='available';},queueWhatsApp:async(...args)=>replies.push(args),broadcastToStore:(...args)=>broadcasts.push(args),Date,console:{log(){},warn(){},error(...e){throw Error(e.join(' '));}},
+ });
+ await api(37,'212600000001','امكن تصفت ليا شي تصويرة ديالها');
+ assert.equal(modelCalls,0);assert.equal(images.length,scenario==='missing'?0:2);
+ if(scenario==='available'){
+  assert.equal(replies.length,0);assert.equal(logs.filter(l=>l.role==='assistant'&&l.message.startsWith('[IMAGE]')).length,2);
+  assert.ok(last.at(-1).includes('charger-2.jpg'));assert.equal(broadcasts.filter(b=>b[1]==='message'&&b[2].role==='assistant').length,2);
+  assert.ok(images.every(args=>args[0]==='212600000001'&&args[2]==='الشاحن'&&args[3]===37));
+ }else{
+  assert.equal(replies.length,1);assert.doesNotMatch(replies[0][2],/ما عنديش خاصية|صيفطت/);
+  assert.match(replies[0][2],scenario==='missing'?/ما عنديش تصويرة مسجلة/:/مشكل فالإرسال/);
+  assert.equal(attention.length,scenario==='failed'?1:0);
+ }
+ assert.equal((await f.pg.query('SELECT total_price FROM orders')).rows[0].total_price,74900);
+ }finally{await f.pg.close();}});

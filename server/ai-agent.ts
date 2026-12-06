@@ -1538,11 +1538,22 @@ export async function handleIncomingMessage(
           const p=extra.product;
           const urls=extra.media==='image'?(p.whatsapp_image_urls?.length?p.whatsapp_image_urls:[p.whatsapp_image_url || p.image_url].filter(Boolean)):extra.media==='video'?(p.whatsapp_video_urls?.length?p.whatsapp_video_urls:[p.whatsapp_video_url].filter(Boolean)):(p.whatsapp_audio_urls?.length?p.whatsapp_audio_urls:[p.whatsapp_audio_url].filter(Boolean));
           if(urls.length){
-            for(const url of urls){
+            let sent=0;
+            for(const url of Array.from(new Set<string>(urls))){
               const ok=extra.media==='image'?await sendWhatsAppImage(customerPhone,url,p.name,storeId):await sendWhatsAppFile(customerPhone,url,extra.media==='video'?'video.mp4':'audio.opus','',storeId);
-              if(ok)await storage.createAiLog({storeId,orderId:conv.orderId,customerPhone,role:'assistant',message:`[${extra.media.toUpperCase()}] ${url}`});
+              if(ok){
+                sent++;
+                const content=`[${extra.media.toUpperCase()}] ${url}`;
+                await storage.createAiLog({storeId,orderId:conv.orderId,customerPhone,role:'assistant',message:content});
+                await storage.updateAiConversationLastMessage(conv.id,content);
+                broadcastToStore(storeId,'message',{conversationId:conv.id,role:'assistant',content,ts:Date.now()});
+              }
             }
-            return;
+            if(sent)return;
+            reply='سمح ليا، تصاور أو ملفات هاد المنتج ما تصيفطوش دابا بسبب مشكل فالإرسال. نخلي الفريق يراجع الإرسال معاك.';
+            await storage.updateConversationNeedsAttention(conv.id,1);
+          }else{
+            reply=extra.media==='image'?`ما عنديش تصويرة مسجلة ديال ${p.name} دابا. نخلي الفريق يوفرها ليك.`:extra.media==='video'?`ما عنديش فيديو مسجل ديال ${p.name} دابا.`:`ما عنديش تسجيل صوتي مسجل ديال ${p.name} دابا.`;
           }
         }
         if(!reply)reply=await answerAdditionalProductQuestion(storeId,extra.product,customerMessage,voiceReply,logs);
