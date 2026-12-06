@@ -141,3 +141,9 @@ test('agreeing to a gentle upsell offer produces a priced review before a second
 test('asking to add a second product alongside the named first product preserves the first product',async()=>{const f=await fixture();try{
  const r=await f.say('زيد الشاحن مع الماكينة');assert.match(r.reply,/948.00/);await f.say('نعم');const lines=(await f.pg.query('SELECT * FROM order_items ORDER BY id')).rows;assert.equal(lines.length,2);assert.equal(lines[0].product_id,1);assert.equal(lines[1].product_id,2);
  }finally{await f.pg.close();}});
+
+test('template approval checks refresh in the background even when no delivery event exists',async()=>{const f=await fixture();try{
+ await f.pg.exec(`INSERT INTO meta_delivery_followup_settings(store_id,phone_number_id,enabled,templates,checked_at) VALUES(37,'11111',true,'{"registered":"PENDING"}',now()-interval '6 minutes')`);
+ await f.follow.runDeliveryFollowups();assert.equal(f.sent.length,0);assert.equal(f.calls.filter(c=>c.options).length,4);
+ const settings=(await f.pg.query('SELECT templates,checked_at FROM meta_delivery_followup_settings')).rows[0];assert.equal(settings.templates.shipped,'PENDING');assert.ok(Date.now()-new Date(settings.checked_at).getTime()<60000);
+ }finally{await f.pg.close();}});
