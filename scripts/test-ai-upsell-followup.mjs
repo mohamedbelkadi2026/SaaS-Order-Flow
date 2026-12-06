@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {stripTypeScriptTypes} from 'node:module';
 import vm from 'node:vm';
+import {randomUUID} from 'node:crypto';
 import {PGlite} from '@electric-sql/pglite';
 const read=p=>readFile(new URL('../'+p,import.meta.url),'utf8');
 const clean=s=>stripTypeScriptTypes(s.replace(/^import .*;\n/gm,''),{mode:'transform'}).replace(/^export /gm,'');
-const guards=vm.runInNewContext(clean(await read('server/ai-order-guards.ts'))+';({explicitConfirmation,mediaRequest,requestsVoiceReply})');
+const guards=vm.runInNewContext(clean(await read('server/ai-order-guards.ts'))+';({explicitConfirmation,mediaRequest,requestsVoiceReply,unverifiedAdditionClaim})');
 const scope=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(await read('shared/ai-order-scope.ts'),{mode:'transform'})).toString('base64'));
 const change=await read('server/ai-order-changes.ts');
 const quantity=vm.runInNewContext(clean(change.slice(change.indexOf('const normalize'),change.indexOf('const cityKey')))+';requestedQuantity',guards);
@@ -15,9 +16,9 @@ async function fixture(){
  const pg=new PGlite();await pg.exec(`CREATE TABLE stores(id integer PRIMARY KEY);INSERT INTO stores VALUES(37),(99);
  CREATE TABLE products(id int PRIMARY KEY,store_id int,name text,stock int,selling_price int,whatsapp_price int,archived_at timestamp,whatsapp_description text);
  CREATE TABLE product_variants(id int PRIMARY KEY,store_id int,product_id int,name text,sku text,stock int,selling_price int);
- CREATE TABLE orders(id int PRIMARY KEY,store_id int,order_number text,status text,customer_name text,customer_phone text,customer_city text,customer_address text,total_price int,track_number text,raw_product_name text,raw_quantity int,up_sell int,updated_at timestamp,pickup_date timestamp,created_at timestamp,driver_phone text);
+ CREATE TABLE orders(id serial PRIMARY KEY,store_id int,order_number text,status text,customer_name text,customer_phone text,customer_city text,customer_address text,total_price int,track_number text,raw_product_name text,raw_quantity int,up_sell int,updated_at timestamp,pickup_date timestamp,created_at timestamp,driver_phone text);
  CREATE TABLE order_items(id serial PRIMARY KEY,order_id int,product_id int,raw_product_name text,sku text,variant_info text,quantity int,price int);
- CREATE TABLE ai_conversations(id int PRIMARY KEY,store_id int,order_id int,meta_phone_number_id text,is_manual int,customer_phone text,last_message text,last_message_at timestamp);
+ CREATE TABLE ai_conversations(id serial PRIMARY KEY,store_id int,order_id int,meta_phone_number_id text,is_manual int,customer_phone text,last_message text,last_message_at timestamp);
  CREATE TABLE stock_movements(id serial,store_id int,order_id int,type text);
  CREATE TABLE ai_order_change_audit(id serial,store_id int,order_id int,conversation_id int,before_state jsonb,after_state jsonb);
  CREATE TABLE ai_settings(store_id int,enabled int,enabled_product_ids jsonb);
@@ -31,10 +32,12 @@ async function fixture(){
  INSERT INTO ai_conversations(id,store_id,order_id,meta_phone_number_id,is_manual,customer_phone) VALUES(10,37,100,'11111',0,'212600000001');
  INSERT INTO ai_settings VALUES(37,1,NULL);INSERT INTO meta_whatsapp_connections VALUES(37,'11111',true);`);
  await pg.exec(await read('migrations/2026_12_06_ai_upsell_followup.sql'));
+ await pg.exec(await read('migrations/2026_12_06_ai_upsell_receipts.sql'));
+ await pg.exec("ALTER TABLE orders ADD COLUMN source text DEFAULT 'whatsapp';ALTER TABLE ai_settings ADD COLUMN scope_mode text;ALTER TABLE ai_conversations ADD COLUMN customer_name text,ADD COLUMN status text DEFAULT 'confirmed',ADD COLUMN conversation_step int,ADD COLUMN collected_name text,ADD COLUMN collected_phone text,ADD COLUMN collected_city text,ADD COLUMN collected_address text,ADD COLUMN confirmed_at timestamp");
  const sent=[],calls=[],log=[];let failSend=false,uncertain=false,window=true,paused=false;
  const query=async(sql,args=[])=>{const r=await pg.query(sql,args);return{rows:r.rows,rowCount:r.affectedRows || r.rows.length};};
  const pool={query,connect:async()=>({query,release(){}})};
- const ctx={...guards,...scope,requestedQuantity:quantity,currentMetaSender:()=> '11111',pool,Date,console};
+ const ctx={...guards,...scope,randomUUID,requestedQuantity:quantity,currentMetaSender:()=> '11111',pool,Date,console};
  const upsell=vm.runInNewContext(clean(upsellSource)+';({handleAiUpsell,asksToAddProduct})',ctx);
  const follow=vm.runInNewContext(clean(followSource)+';({deliveryStage,followupMessage,driverContact,runDeliveryFollowups,observe,deliver,prepareDeliveryFollowupTemplates})',{
  ...guards,pool,Date,console,withMetaSender:async(_store,_sender,fn)=>fn(),getMetaConnection:async()=>({store_id:37,phone_number_id:'11111',waba_id:'22222',token_cipher:'PRIVATE',active:true}),
@@ -183,4 +186,65 @@ for(const scenario of ['available','missing','failed'])test(`real inbound produc
   assert.equal(attention.length,scenario==='failed'?1:0);
  }
  assert.equal((await f.pg.query('SELECT total_price FROM orders')).rows[0].total_price,74900);
+ }finally{await f.pg.close();}});
+
+test('product focus survives the actual six-hour pause, but a priced proposal and fresh approval are required',async()=>{const f=await fixture();try{
+ await f.say('واش عندكم الشاحن؟');await f.pg.exec("UPDATE ai_upsell_state SET updated_at=now()-interval '6 hours'");
+ f.setQuestion('مرحبا، بغيتي نزيدو هاد الشاحن للطلبية ديالك اللي مأكدة باش يوصلوك مجموعين؟');
+ let r=await f.say('اه');assert.match(r.reply,/948.00/);assert.equal(r.applied,undefined);assert.equal((await f.pg.query('SELECT count(*) AS n FROM order_items')).rows[0].n,1);
+ r=await f.say('اه');assert.equal(r.applied,true);assert.match(r.reply,/الماكينة \+ الشاحن/);assert.equal((await f.pg.query('SELECT raw_product_name FROM orders WHERE id=100')).rows[0].raw_product_name,'الماكينة + الشاحن');
+ }finally{await f.pg.close();}});
+
+test('a shipped original gets a separate, consented order and sender-scoped conversation; original parcel is untouched',async()=>{const f=await fixture();try{
+ await f.pg.exec("UPDATE orders SET status='expédié',track_number='TRK-OLD',pickup_date=now()");const original=(await f.pg.query('SELECT * FROM orders WHERE id=100')).rows[0];
+ let r=await f.say('زيد الشاحن');assert.match(r.reply,/طلب جديد منفصل/);assert.match(r.reply,/199.00/);assert.doesNotMatch(r.reply,/948.00/);assert.equal((await f.pg.query('SELECT count(*) AS n FROM orders')).rows[0].n,1);
+ r=await f.say('نعم');assert.equal(r.applied,true);assert.notEqual(r.appliedOrderId,100);assert.notEqual(r.appliedConversationId,10);
+ const created=(await f.pg.query('SELECT * FROM orders WHERE id=$1',[r.appliedOrderId])).rows[0];assert.equal(created.total_price,19900);assert.equal(created.status,'confirme');assert.equal(created.source,'whatsapp');assert.equal(created.customer_city,'Agadir');assert.equal(created.track_number,null);
+ assert.deepEqual((await f.pg.query('SELECT * FROM orders WHERE id=100')).rows[0],original);
+ const items=(await f.pg.query('SELECT * FROM order_items WHERE order_id=$1',[created.id])).rows;assert.equal(items.length,1);assert.equal(items[0].product_id,2);
+ const conv=(await f.pg.query('SELECT * FROM ai_conversations WHERE id=$1',[r.appliedConversationId])).rows[0];assert.equal(conv.order_id,created.id);assert.equal(conv.meta_phone_number_id,'11111');assert.equal(conv.customer_phone,'212600000001');assert.equal(conv.status,'confirmed');
+ await f.say('نعم');assert.equal((await f.pg.query('SELECT count(*) AS n FROM orders')).rows[0].n,2);
+ }finally{await f.pg.close();}});
+
+for(const [label,mutation] of [['disabled WhatsApp scope',"UPDATE ai_settings SET scope_mode='non_whatsapp'"],['missing delivery data',"UPDATE orders SET customer_address=''"],['changed price',"UPDATE products SET selling_price=1 WHERE id=2"]])test(`a separate order cannot commit after ${label}`,async()=>{const f=await fixture();try{
+ await f.pg.exec("UPDATE orders SET status='expédié',track_number='TRK'");await f.say('زيد الشاحن');await f.pg.exec(mutation);await f.say('نعم');assert.equal((await f.pg.query('SELECT count(*) AS n FROM orders')).rows[0].n,1);
+ }finally{await f.pg.close();}});
+
+test('separate order, line and conversation all roll back together if the audit cannot be saved',async()=>{const f=await fixture();try{
+ await f.pg.exec("UPDATE orders SET status='expédié',track_number='TRK'");await f.say('زيد الشاحن');
+ await f.pg.exec("CREATE FUNCTION reject_new_order_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit unavailable'; END $$;CREATE TRIGGER reject_new_order_audit BEFORE INSERT ON ai_order_change_audit FOR EACH ROW EXECUTE FUNCTION reject_new_order_audit();");
+ await assert.rejects(f.say('نعم'));assert.equal((await f.pg.query('SELECT count(*) AS n FROM orders')).rows[0].n,1);assert.equal((await f.pg.query('SELECT count(*) AS n FROM ai_conversations')).rows[0].n,1);assert.equal((await f.pg.query('SELECT count(*) AS n FROM order_items')).rows[0].n,1);
+ }finally{await f.pg.close();}});
+
+test('uncommitted generated addition acknowledgements are rejected while enquiries stay natural',()=>{
+ for(const reply of ['واخا، تم إضافة كاميرا الفحص والتنظير الاحترافية للطلبية ديالك.','تزاد الشاحن مع الطلبية','زدناها ليك','Camera added to your order','Produit ajouté'])assert.equal(guards.unverifiedAdditionClaim(reply),true,reply);
+ for(const reply of ['واش بغيتي نزيدو الكاميرا؟','ما زدنا حتى منتج','ما تسجلات حتى إضافة دابا.'])assert.equal(guards.unverifiedAdditionClaim(reply),false,reply);
+});
+
+test('agreeing to the separate-order offer produces its own priced review',async()=>{const f=await fixture();try{
+ await f.pg.exec("UPDATE orders SET status='expédié',track_number='TRK'");await f.say('واش عندكم الشاحن؟');f.setQuestion('واش نديرو ليك طلب جديد منفصل ديال الشاحن؟');
+ const r=await f.say('اه');assert.match(r.reply,/طلب جديد منفصل/);assert.match(r.reply,/199.00/);assert.equal(r.applied,undefined);
+ }finally{await f.pg.close();}});
+
+test('additional-product model prose cannot falsely acknowledge an addition',async()=>{
+ const source=await read('server/ai-agent.ts'),a=source.indexOf('async function answerAdditionalProductQuestion('),b=source.indexOf('async function answerProductEnquiry(',a);
+ const answer=vm.runInNewContext(clean(source.slice(a,b))+';answerAdditionalProductQuestion',{
+ ...guards,VOICE_DARIJA_STYLE:'Darija',resolveAIClient:async()=>({model:'TEST',client:{chat:{completions:{create:async()=>({choices:[{message:{content:'واخا، تم إضافة كاميرا الفحص والتنظير الاحترافية للطلبية ديالك.'}}]})}}}}),
+ });
+ assert.match(await answer(37,{name:'الكاميرا',unitPrice:34900,stock:300,variants:[]},'اه',false,[]),/ما تسجلات حتى إضافة/);
+});
+
+test('real inbound shipped upsell logs and broadcasts the committed new order and conversation',async()=>{const f=await fixture();try{
+ await f.pg.exec("UPDATE orders SET status='expédié',track_number='TRK'");const source=await read('server/ai-agent.ts'),a=source.indexOf('export async function handleIncomingMessage('),b=source.indexOf('/* ═',a);
+ const logs=[],sent=[],events=[],orders={},orderItems={};
+ const api=vm.runInNewContext(clean(source.slice(a,b))+';handleIncomingMessage',{
+ ...guards,...scope,handleAiUpsell:f.upsell.handleAiUpsell,FRIEND_ORDER_KEYWORDS:[],
+ storage:{getActiveAiConversationByPhone:async()=>({id:10,storeId:37,orderId:100,isManual:0}),getAiSettings:async()=>f.settings,getAiLogs:async()=>logs,createAiLog:async l=>logs.push(l),updateAiConversationLastMessage:async()=>{},updateConversationNeedsAttention:async()=>{}},
+ db:{select:()=>({from:table=>({where:async()=>table===orders?[{source:'whatsapp'}]:[{productId:1}]})})},orders,orderItems,eq(){},and(){},storeCanAutoConfirm:async()=>true,detectProductMentionAI:async()=>null,
+ queueWhatsApp:async(...args)=>sent.push(args),broadcastToStore:(...args)=>events.push(args),Date,console:{log(){},warn(){},error(...e){throw Error(e.join(' '));}},
+ });
+ await api(37,'212600000001','زيد الشاحن');assert.match(sent.at(-1)[2],/طلب جديد منفصل/);await api(37,'212600000001','نعم');
+ const created=(await f.pg.query('SELECT * FROM orders WHERE id<>100')).rows[0];assert.ok(created);assert.equal(created.total_price,19900);
+ assert.equal(logs.at(-1).orderId,created.id);assert.match(logs.at(-1).message,/تسجل طلب جديد/);
+ assert.ok(events.some(e=>e[1]==='ORDER_STATUS_UPDATED'&&e[2].orderId===created.id));assert.ok(events.some(e=>e[1]==='ORDER_STATUS_UPDATED'&&e[2].orderId===100));
  }finally{await f.pg.close();}});

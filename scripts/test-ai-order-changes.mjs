@@ -9,7 +9,7 @@ import {eq,and,sql} from 'drizzle-orm';
 import {PGlite} from '@electric-sql/pglite';
 const read=p=>readFile(new URL('../'+p,import.meta.url),'utf8');
 const strip=s=>stripTypeScriptTypes(s,{mode:'transform'}).replace(/^import .*;\n/gm,'').replaceAll('export ','');
-const guards=vm.runInNewContext(strip(await read('server/ai-order-guards.ts'))+';({explicitConfirmation,mediaRequest,requestsVoiceReply})');
+const guards=vm.runInNewContext(strip(await read('server/ai-order-guards.ts'))+';({explicitConfirmation,mediaRequest,requestsVoiceReply,unverifiedAdditionClaim})');
 const products=pgTable('products',{id:integer('id'),storeId:integer('store_id'),stock:integer('stock'),archivedAt:timestamp('archived_at'),description:text('description'),descriptionDarija:text('description_darija'),whatsappDescription:text('whatsapp_description'),sellingPrice:integer('selling_price'),whatsappPrice:integer('whatsapp_price')});
 const productVariants=pgTable('product_variants',{id:integer('id'),productId:integer('product_id'),storeId:integer('store_id'),name:text('name'),sku:text('sku'),stock:integer('stock')});
 const orders=pgTable('orders',{id:integer('id'),storeId:integer('store_id'),customerName:text('customer_name'),customerPhone:text('customer_phone'),customerCity:text('customer_city'),customerAddress:text('customer_address'),status:text('status'),trackNumber:text('track_number'),source:text('source'),totalPrice:integer('total_price'),rawQuantity:integer('raw_quantity'),updatedAt:timestamp('updated_at'),waselexCityId:integer('waselex_city_id'),nearyaRegionId:text('nearya_region_id')});
