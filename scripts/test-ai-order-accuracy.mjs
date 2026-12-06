@@ -64,8 +64,8 @@ test('the real inbound handler sends the current product media without LLM calls
  for(const [text,kind] of [['Sft liya tswira dyalo','image'],['Ou vidéo','file']]){
   const calls=[],logs=[];const orders={},orderItems={};
   const db={select:()=>({from:table=>({where:async()=>table===orders?[{source:'shopify',status:'nouveau'}]:[{productId:2271}]})}),update(){throw Error('unexpected mutation');}};
-  const context={...guards,db,orders,orderItems,eq(){},and(){},aiSourceMatches:()=>true,aiProductsMatch:()=>true,FRIEND_ORDER_KEYWORDS:[],CATALOG_KEYWORDS:[],VIDEO_KEYWORDS:[],AUDIO_KEYWORDS:[],IMAGE_KEYWORDS:[],CANCEL_KEYWORDS:[],
-   storage:{getActiveAiConversationByPhone:async()=>({id:152,storeId:37,orderId:56152,status:'active',customerName:'khalid'}),getAiSettings:async()=>({enabled:1}),createAiLog:async x=>logs.push(x),updateAiConversationLastMessage:async()=>{}},
+  const context={handleAiUpsell:async()=>null,recordDeliveryUpdateConsent:async()=>{},...guards,db,orders,orderItems,eq(){},and(){},aiSourceMatches:()=>true,aiProductsMatch:()=>true,FRIEND_ORDER_KEYWORDS:[],CATALOG_KEYWORDS:[],VIDEO_KEYWORDS:[],AUDIO_KEYWORDS:[],IMAGE_KEYWORDS:[],CANCEL_KEYWORDS:[],
+   storage:{getActiveAiConversationByPhone:async()=>({id:152,storeId:37,orderId:56152,status:'active',customerName:'khalid'}),getAiSettings:async()=>({enabled:1}),getAiLogs:async()=>logs,createAiLog:async x=>logs.push(x),updateAiConversationLastMessage:async()=>{}},
    storeCanAutoConfirm:async()=>true,getOrderContext:async()=>({productName:'Wall sander',productImageUrls:['OWN_IMAGE'],productVideoUrls:['OWN_VIDEO'],productAudioUrls:[]}),
    sendWhatsAppImage:async(...args)=>{calls.push(['image',...args]);return true;},sendWhatsAppFile:async(...args)=>{calls.push(['file',...args]);return true;},
    detectGender:()=>null,getGenderAddress:()=>({friendly:'خويا'}),broadcastToStore(){},Date,console:{log(){},warn(){},error(...v){throw Error(v.join(' '));}},queueWhatsApp:async()=>{throw Error('unexpected text/LLM response');},
