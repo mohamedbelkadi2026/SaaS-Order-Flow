@@ -2,7 +2,7 @@
 nixPkgs = ["nodejs_20", "ffmpeg"]
 
 [phases.install]
-cmds = ["npm install --include=dev --registry=https://registry.npmjs.org/"]
+cmds = ["npx --yes --package=pnpm@10.11.0 pnpm --filter rest-express... install --frozen-lockfile --prod=false"]
 
 [phases.build]
 cmds = ["npm run build"]
