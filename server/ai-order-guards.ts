@@ -18,6 +18,13 @@ export function explicitConfirmation(message:string):boolean {
  if(mediaRequest(message) || /[?؟]/.test(message) || new RegExp("(?:^| )(?:لا|ماشي|non|not|no|wach|واش|شنو|كيفاش|فين)(?: |$)","u").test(s))return false;
  return new RegExp("^(?:تأكيد الطلب|تاكيد الطلب|نعم|اه|آه|واخا|واخا اكد|صافي اكد|اكد الطلب|اكد ليا الطلب|(?:صافي )?(?:غير )?(?:اكد|أكد|اكدلي|اكد ليا) (?:الطلب|الطلبية|طلبية|طلبيه|طلبلي)|oui|yes|ok|okay|ah|wakha|confirmer|confirm|je confirme|je confirme la commande|اوافق)(?: (?:شكرا|merci|svp))?$","u").test(s);
 }
+/** Darija acknowledgments apply only to the latest complete delivery review. */
+export function deliveryReviewAcknowledgment(message:string):boolean {
+ return !/[?؟]/.test(message) && /^(?:الله (?:ي)?سخر|(?:lah|llah|allah) (?:y|i)?s(?:e|a)?(?:kh|5)(?:a|e)?r)$/u.test(norm(message));
+}
+export function deliveryReviewButtonId(message: unknown): message is string {
+ return typeof message==='string' && /^delivery_review_confirm:[0-9a-f-]{36}$/.test(message);
+}
 /** Only the transactional upsell handler may acknowledge a saved addition. */
 export function unverifiedAdditionClaim(reply:string):boolean {
  const s=norm(reply);

@@ -61,6 +61,7 @@ export function metaIncomingText(message: any): string | null {
   if (message?.type === 'text') return typeof message.text?.body === 'string' ? message.text.body : null;
   const reply = message?.interactive?.button_reply || message?.interactive?.list_reply;
   const id = reply?.id || message?.button?.payload;
+  if (typeof id==='string' && id.startsWith('delivery_review_confirm:')) return id;
   const button = META_ORDER_BUTTONS.find(b=>b.id===id);
   return button?.text || reply?.title || message?.button?.text || null;
 }

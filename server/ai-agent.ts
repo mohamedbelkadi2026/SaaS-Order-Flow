@@ -9,7 +9,7 @@ import {matchSalesEntryProduct,salesOrderFollowUp} from './whatsapp-sales-entry'
 import {sendMetaVoiceReply} from './meta-voice-reply';
 import {metaAiAllowed} from './meta-whatsapp-core';
 import { handleOrderChange, orderOfferContext } from "./ai-order-changes";
-import {mediaRequest,requestsVoiceReply,explicitConfirmation,explicitProductSwitch,validatedDeliveryInfo,unverifiedConfirmationClaim,unverifiedAdditionClaim} from './ai-order-guards';
+import {deliveryReviewButtonId,mediaRequest,requestsVoiceReply,explicitConfirmation,explicitProductSwitch,validatedDeliveryInfo,unverifiedConfirmationClaim,unverifiedAdditionClaim} from './ai-order-guards';
 import {WASELEX_CITIES_SEED} from './seed-data/waselex-cities';
 import { aiSourceMatches, aiProductsMatch } from "@shared/ai-order-scope";
 import OpenAI from "openai";
@@ -1348,6 +1348,8 @@ export async function handleIncomingMessage(
   voiceReply = false,
   adProductHint = "",
 ): Promise<void> {
+  const deliveryReviewClick = customerMessage.startsWith("delivery_review_confirm:") && deliveryReviewButtonId(customerMessage);
+  const visibleCustomerMessage = deliveryReviewClick ? "تأكيد الطلب" : customerMessage;
   voiceReply = voiceReply || requestsVoiceReply(customerMessage);
   const queueReply = (store:number, phone:string, text:string) => queueWhatsApp(store,phone,text,voiceReply);
   // ── ALWAYS log + show incoming messages in Live Chat, regardless of AI key ──
@@ -1363,6 +1365,7 @@ export async function handleIncomingMessage(
 
     // ── Auto-start / re-open conversation for customers who text without an active conv ──
     // Handles all order statuses so "expédié" / "livré" customers are NEVER routed to lead flow
+    if (!conv && deliveryReviewClick) return;
     if (!conv) {
       const { orders: ordersTable } = await import("@shared/schema");
       const { and: drAnd, eq: drEq, inArray: drIn, desc: drDesc } = await import("drizzle-orm");
@@ -1515,17 +1518,17 @@ export async function handleIncomingMessage(
 
     // Manual takeover — just log and broadcast, AI is paused
     if (conv.isManual === 1) {
-      await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "user", message: customerMessage });
-      await storage.updateAiConversationLastMessage(conv.id, customerMessage);
-      broadcastToStore(storeId, "message", { conversationId: conv.id, role: "user", content: customerMessage, ts: Date.now() });
+      await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "user", message: visibleCustomerMessage });
+      await storage.updateAiConversationLastMessage(conv.id, visibleCustomerMessage);
+      broadcastToStore(storeId, "message", { conversationId: conv.id, role: "user", content: visibleCustomerMessage, ts: Date.now() });
       return;
     }
 
     // ── Log + broadcast customer message IMMEDIATELY (always, regardless of AI key) ──
     // This ensures the message ALWAYS appears in Live Chat even if AI is disabled/no key.
-    await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "user", message: customerMessage });
-    await storage.updateAiConversationLastMessage(conv.id, customerMessage);
-    broadcastToStore(storeId, "message", { conversationId: conv.id, role: "user", content: customerMessage, ts: Date.now() });
+    await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "user", message: visibleCustomerMessage });
+    await storage.updateAiConversationLastMessage(conv.id, visibleCustomerMessage);
+    broadcastToStore(storeId, "message", { conversationId: conv.id, role: "user", content: visibleCustomerMessage, ts: Date.now() });
     console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
     console.log(`[INCOMING] Message from ${customerPhone}: "${customerMessage}"`);
     console.log(`[INCOMING] Conv: ${conv.id} | Order: ${conv.orderId ?? "none"} | Customer: ${conv.customerName ?? "unknown"}`);
@@ -1552,10 +1555,10 @@ export async function handleIncomingMessage(
       return;
     }
 
-    const welcomeAttempted=await sendProductWelcomeMedia(storeId,conv.id).catch(err=>{console.error(`[AI] Product presentation failed: ${err.message}`);return false;});
+    const welcomeAttempted=!deliveryReviewClick && await sendProductWelcomeMedia(storeId,conv.id).catch(err=>{console.error(`[AI] Product presentation failed: ${err.message}`);return false;});
     if(welcomeAttempted && mediaRequest(customerMessage) && !requestsVoiceReply(customerMessage))return;
 
-    if (conv.orderId && !FRIEND_ORDER_KEYWORDS.some(kw=>customerMessage.includes(kw))) {
+    if (!deliveryReviewClick && conv.orderId && !FRIEND_ORDER_KEYWORDS.some(kw=>customerMessage.includes(kw))) {
       const logs=await storage.getAiLogs(storeId,conv.orderId);
       const lastQuestion=logs.filter(l=>l.role==='assistant').at(-1)?.message || '';
       const extra=await handleAiUpsell(storeId,conv.id,customerMessage,lastQuestion,replySettings,
@@ -1605,13 +1608,16 @@ export async function handleIncomingMessage(
       }
     }
 
+    let approvedDeliveryReview = false;
     if (conv.orderId && !requestsVoiceReply(customerMessage) && !mediaRequest(customerMessage) && !FRIEND_ORDER_KEYWORDS.some(kw => customerMessage.includes(kw))) {
       const recent = await storage.getAiLogs(storeId, conv.orderId);
       const lastQuestion = recent.filter(l => l.role === 'assistant' && !/^\[(IMAGE|VIDEO|AUDIO)\]/.test(l.message || '')).at(-1)?.message || '';
       const change = await handleOrderChange(db, storeId, conv.id, customerMessage,
         [...MOROCCAN_CITIES, ...WASELEX_CITIES_SEED.map(c => c[1])], lastQuestion,
         rawCity=>resolveAiCityValues(storeId,conv!.orderId!,rawCity));
+      if (change?.ignore) return;
       if (change?.resumeConfirmation) {
+        approvedDeliveryReview = true;
         // Re-read the fields committed after explicit approval of the latest
         // summary. The existing confirmation path must succeed before replying.
         conv = await storage.getAiConversation(conv.id);
@@ -1622,13 +1628,23 @@ export async function handleIncomingMessage(
         broadcastToStore(storeId,'message',{conversationId:conv.id,role:'assistant',content:change.reply,ts:Date.now()});
         if(change.attention) broadcastToStore(storeId,'needs_attention',{conversationId:conv.id,customerPhone,trigger:'Order change needs review',ts:Date.now()});
         if(change.changed) broadcastToStore(storeId,'ORDER_STATUS_UPDATED',{conversationId:conv.id,orderId:conv.orderId,status:'nouveau',ts:Date.now()});
+        if (change.confirmButtonId) {
+          const outcome: {uncertain?:boolean} = {};
+          const sent = await sendWhatsAppButtons(customerPhone,change.reply,
+            [{id:change.confirmButtonId,text:"تأكيد الطلب"}],storeId,undefined,undefined,outcome).catch(() => {
+              outcome.uncertain = true;
+              return false;
+            });
+          if (sent || outcome.uncertain) return;
+        }
         await queueReply(storeId,customerPhone,change.reply);
         return;
       }
     }
 
     // ── Fast intent detection — works at any step ─────────────────
-    let intent = detectIntent(customerMessage);
+    if (deliveryReviewClick && !approvedDeliveryReview) return;
+    let intent = approvedDeliveryReview ? "confirm" : detectIntent(customerMessage);
 
     // Confirmation/cancellation requires an explicit customer signal.
     // A separate LLM classifier must not promote a media question into consent.
@@ -1848,7 +1864,7 @@ export async function handleIncomingMessage(
         if (!await storage.updateOrderStatus(conv.orderId, "confirme")) throw new Error("Order confirmation failed");
         await storage.updateAiConversationStatus(conv.id, "confirmed");
         await storage.updateConversationConfirmedAt(conv.id, confirmedAt);
-        await recordDeliveryUpdateConsent(storeId,conv.orderId!,customerPhone,customerMessage).catch(()=>{});
+        await recordDeliveryUpdateConsent(storeId,conv.orderId!,customerPhone,approvedDeliveryReview ? "تأكيد الطلب" : customerMessage).catch(()=>{});
         const msg = `تأكد الطلب ديالك بالمعلومات اللي راجعنا ✅ شكراً على ثقتك فينا. غادي نعلموك بتقدم التوصيل.`;
         await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "assistant", message: msg });
         await storage.updateAiConversationLastMessage(conv.id, msg);

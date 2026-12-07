@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {stripTypeScriptTypes} from 'node:module';
@@ -9,14 +10,14 @@ import {eq,and,sql} from 'drizzle-orm';
 import {PGlite} from '@electric-sql/pglite';
 const read=p=>readFile(new URL('../'+p,import.meta.url),'utf8');
 const strip=s=>stripTypeScriptTypes(s,{mode:'transform'}).replace(/^import .*;\n/gm,'').replaceAll('export ','');
-const guards=vm.runInNewContext(strip(await read('server/ai-order-guards.ts'))+';({explicitConfirmation,mediaRequest,requestsVoiceReply,unverifiedAdditionClaim})');
+const guards=vm.runInNewContext(strip(await read('server/ai-order-guards.ts'))+';({deliveryReviewAcknowledgment,deliveryReviewButtonId,explicitConfirmation,mediaRequest,requestsVoiceReply,unverifiedAdditionClaim})');
 const products=pgTable('products',{id:integer('id'),storeId:integer('store_id'),stock:integer('stock'),archivedAt:timestamp('archived_at'),description:text('description'),descriptionDarija:text('description_darija'),whatsappDescription:text('whatsapp_description'),sellingPrice:integer('selling_price'),whatsappPrice:integer('whatsapp_price')});
 const productVariants=pgTable('product_variants',{id:integer('id'),productId:integer('product_id'),storeId:integer('store_id'),name:text('name'),sku:text('sku'),stock:integer('stock')});
 const orders=pgTable('orders',{id:integer('id'),storeId:integer('store_id'),customerName:text('customer_name'),customerPhone:text('customer_phone'),customerCity:text('customer_city'),customerAddress:text('customer_address'),status:text('status'),trackNumber:text('track_number'),source:text('source'),totalPrice:integer('total_price'),rawQuantity:integer('raw_quantity'),updatedAt:timestamp('updated_at'),waselexCityId:integer('waselex_city_id'),nearyaRegionId:text('nearya_region_id')});
 const orderItems=pgTable('order_items',{id:serial('id').primaryKey(),orderId:integer('order_id'),productId:integer('product_id'),sku:text('sku'),variantInfo:text('variant_info'),rawProductName:text('raw_product_name'),quantity:integer('quantity'),price:integer('price')});
 const aiConversations=pgTable('ai_conversations',{id:integer('id'),storeId:integer('store_id'),orderId:integer('order_id'),isManual:integer('is_manual'),orderChangeState:jsonb('order_change_state'),customerName:text('customer_name'),collectedName:text('collected_name'),collectedPhone:text('collected_phone'),collectedCity:text('collected_city'),collectedAddress:text('collected_address'),status:text('status'),confirmedAt:timestamp('confirmed_at'),confirmButtonsSent:integer('confirm_buttons_sent'),needsAttention:integer('needs_attention')});
 const stockMovements=pgTable('stock_movements',{id:integer('id'),storeId:integer('store_id'),orderId:integer('order_id'),type:text('type')});
-const api=vm.runInNewContext(strip(await read('server/ai-order-changes.ts'))+';({deliveryDetails,requestedCity,requestedQuantity,quantityOffers,handleOrderChange,orderOfferContext})',{...guards,and,eq,sql,products,productVariants,orders,orderItems,aiConversations,stockMovements});
+const api=vm.runInNewContext(strip(await read('server/ai-order-changes.ts'))+';({deliveryDetails,requestedCity,requestedQuantity,quantityOffers,handleOrderChange,orderOfferContext})',{...guards,randomUUID,and,eq,sql,products,productVariants,orders,orderItems,aiConversations,stockMovements});
 const cities=['Casablanca','Agadir','أكادير','Taroudant','تارودانت','Rabat','الرباط'];
 test('natural city edits select the intended city and reject coverage/media questions',()=>{
  for(const message of ['صيفطها لتارودانت ماشي أكادير','sftoha lih taroudant machi agadir','بدل المدينة: Taroudant'])assert.equal(api.requestedCity(message,'Agadir',cities)?.toLowerCase().includes('taroudant') || api.requestedCity(message,'Agadir',cities)==='تارودانت',true,message);
@@ -190,7 +191,7 @@ test('delivery review audit failure rolls back order and conversation details',a
 test('real inbound handler confirms the reviewed Casablanca fields before acknowledging success',async()=>{const f=await fixture();try{
  const source=await read('server/ai-agent.ts');const a=source.indexOf('export async function handleIncomingMessage('),b=source.indexOf('/* ═',a);
  const ia=source.indexOf('function detectIntent('),ib=source.indexOf('function detectAttentionNeeded',ia);
- const logs=[],sent=[];let rejectConfirmation=false;
+ const logs=[],sent=[],buttons=[];let rejectConfirmation=false;
  const context={sendProductWelcomeMedia:async()=>false,handleAiUpsell:async()=>null,recordDeliveryUpdateConsent:async()=>{},getAiCityContext:async()=>null,resolveAiCityValues:async(_store,_id,city)=>({customerCity:city}),...guards,handleOrderChange:api.handleOrderChange,db:f.db,orders,orderItems,eq,and,
   MOROCCAN_CITIES:cities,WASELEX_CITIES_SEED:[],FRIEND_ORDER_KEYWORDS:[],aiSourceMatches:()=>true,aiProductsMatch:()=>true,
   CATALOG_KEYWORDS:[],VIDEO_KEYWORDS:[],AUDIO_KEYWORDS:[],IMAGE_KEYWORDS:[],CANCEL_KEYWORDS:[],
@@ -205,10 +206,16 @@ test('real inbound handler confirms the reviewed Casablanca fields before acknow
   detectGender:()=>null,getGenderAddress:()=>({formal:'',friendly:''}),broadcastToStore(){},
   console:{log(){},warn(){},error(){}},enrichAiError:e=>e,
   queueWhatsApp:async(_store,_phone,text)=>{if(/تأكد الطلب ديالك/.test(text)){const o=(await f.pg.query('SELECT * FROM orders')).rows[0];assert.equal(o.status,'confirme');assert.equal(o.customer_city,'Casablanca');assert.equal(o.customer_address,'الحي المحمدي');assert.equal(o.customer_name,'عبدالعزيز');}sent.push(text);},
+  sendWhatsAppButtons:async(_phone,body,actions)=>{buttons.push({body,actions});return true;},
   setTimeout:fn=>{fn();return 0;},Date,
  };
  const handler=vm.runInNewContext(stripTypeScriptTypes(source.slice(ia,ib)+source.slice(a,b).replace('export ','')+';handleIncomingMessage',{mode:'transform'}),context);
- for(const message of ['انا كين فكازا','بغيت هاد الكوموند توصلنا لمدينة كازا','عبدالعزيز 0601687137 الحي المحمدي','صافي غير أكد طلبية'])await handler(37,'212601687137',message);
+ for(const message of ['انا كين فكازا','بغيت هاد الكوموند توصلنا لمدينة كازا','عبدالعزيز 0601687137 الحي المحمدي'])await handler(37,'212601687137',message);
+ assert.match(buttons.at(-1).body,/ها الملخص/);
+ assert.equal(buttons.at(-1).actions[0].text,'تأكيد الطلب');
+ await handler(37,'212601687137',buttons.at(-1).actions[0].id);
+ await handler(37,'212601687137',buttons.at(-1).actions[0].id);
+ assert.equal(sent.filter(text=>/تأكد الطلب ديالك/.test(text)).length,1);
  assert.equal((await f.pg.query('SELECT status FROM orders')).rows[0].status,'confirme');assert.match(sent.at(-1),/تأكد الطلب ديالك/);
  assert.doesNotMatch(sent.at(-1),/24|48|مجاني|اليوم/);
  // A failed status update must never emit success, even after field review.
@@ -272,4 +279,25 @@ test('a name collected by the conversational handler is reused by the pending de
  const r=await f.say('agadir');assert.match(r.reply,/العنوان/);assert.doesNotMatch(r.reply,/الاسم/);
  const draft=(await f.pg.query('SELECT order_change_state FROM ai_conversations')).rows[0].order_change_state.deliveryReview;
  assert.equal(draft.fields.name,'خالد');
+ }finally{await f.pg.close();}});
+
+
+test('a Darija blessing confirms only the latest complete review',async()=>{const f=await fixture();try{
+ assert.equal(guards.explicitConfirmation('Lah iskhr'),false);
+ assert.equal(guards.deliveryReviewAcknowledgment('Lah iskhr'),true);
+ assert.equal(guards.deliveryReviewAcknowledgment('الله يسخّر'),true);
+ assert.equal(guards.deliveryReviewAcknowledgment('Lah iskhr, rah machi Agadir'),false);
+ assert.equal(await f.say('Lah iskhr'),null);
+ await f.say('انا فكازا');
+ const summary=await f.say('عبدالعزيز 0601687137 الحي المحمدي');
+ assert.match(summary.reply,/الملخص/);
+ const oldId=summary.confirmButtonId;
+ const revised=await f.say('العنوان: حي السلام زنقة 3');
+ assert.notEqual(revised.confirmButtonId,oldId);
+ const core=vm.runInNewContext(strip(await read('server/meta-whatsapp-core.ts'))+';({metaIncomingText})',guards);
+ assert.equal(core.metaIncomingText({type:'interactive',interactive:{button_reply:{id:oldId,title:'تأكيد الطلب'}}}),oldId);
+ assert.equal((await f.say(oldId)).ignore,true);
+ assert.equal((await f.say('Lah iskhr','واش بغيتي تصويرة؟')),null);
+ assert.equal((await f.say('Lah iskhr',revised.reply)).resumeConfirmation,true);
+ assert.equal((await f.pg.query('SELECT customer_address FROM orders')).rows[0].customer_address,'حي السلام زنقة 3');
  }finally{await f.pg.close();}});
