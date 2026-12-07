@@ -3,7 +3,9 @@ import { normalizeCityKey, resolveCityAlias } from '../services/city-aliases';
 
 export const LIVCASH_CITIES_URL = 'https://clients.livcash.ma/cities.json';
 const CACHE_MS = 6 * 60 * 60 * 1_000;
-let cached = baselineCities;
+const RETRY_MS = 60_000;
+let cached = parseLivcashCityNames(baselineCities);
+let hasLiveReference = false;
 let expiresAt = 0;
 let refresh: Promise<string[]> | undefined;
 
@@ -13,10 +15,13 @@ export function parseLivcashCityNames(input: unknown): string[] {
   }
   return input.map(row => {
     const name = typeof row === 'string' ? row : row?.city ?? row?.cityName ?? row?.name ?? row?.ville;
-    if (typeof name !== 'string' || !name.trim() || name.length > 120 || /[\x00-\x1f\x7f]/.test(name)) {
+    if (typeof name !== 'string') throw new Error('Livcash : nom de ville invalide.');
+    // Livcash's list contains trailing tabs on otherwise valid names.
+    const clean = /[\t\r\n]/.test(name) ? name.trim() : name;
+    if (!clean.trim() || clean.length > 120 || /[\x00-\x1f\x7f]/.test(clean)) {
       throw new Error('Livcash : nom de ville invalide.');
     }
-    return name;
+    return clean;
   });
 }
 
@@ -28,27 +33,31 @@ export function livcashCityOptions(names: string[]): string[] {
 async function fetchLivcashCities(): Promise<string[]> {
   const response = await fetch(LIVCASH_CITIES_URL, {
     headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(3500),
     redirect: 'error',
   });
   if (!response.ok) throw new Error('Livcash : référentiel de villes indisponible.');
   return parseLivcashCityNames(await response.json());
 }
 
-export async function getLivcashCities(force = false): Promise<string[]> {
-  if (!force && Date.now() < expiresAt) return cached;
+export async function refreshLivcashCities(): Promise<{ names: string[]; source: 'live' | 'cache' | 'snapshot' }> {
   refresh ??= fetchLivcashCities().then(names => {
     cached = names;
+    hasLiveReference = true;
     expiresAt = Date.now() + CACHE_MS;
     return names;
   }).finally(() => { refresh = undefined; });
   try {
-    return await refresh;
-  } catch (error) {
-    if (force) throw error;
-    expiresAt = Date.now() + 60_000;
-    return cached;
+    return { names: await refresh, source: 'live' };
+  } catch {
+    expiresAt = Date.now() + RETRY_MS;
+    return { names: cached, source: hasLiveReference ? 'cache' : 'snapshot' };
   }
+}
+
+export async function getLivcashCities(): Promise<string[]> {
+  if (Date.now() < expiresAt) return cached;
+  return (await refreshLivcashCities()).names;
 }
 
 export function resolveLivcashCity(raw: string, names: string[]): string | undefined {

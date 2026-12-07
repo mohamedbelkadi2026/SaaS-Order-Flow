@@ -1,4 +1,4 @@
-import { getLivcashCities, livcashCityOptions } from './integrations/livcash-cities';
+import { getLivcashCities, livcashCityOptions, refreshLivcashCities } from './integrations/livcash-cities';
 import { checkoutWhatsAppConsent, webhookWhatsAppConsent } from "./whatsapp-checkout-consent";
 import { withMetaSender } from './meta-sender-context';
 import { shippingAccountMatches } from "./services/carriers/account-scope";
@@ -4980,11 +4980,16 @@ export async function registerRoutes(
 
       if (acct.carrierName.toLowerCase() === "livcash") {
         try {
-          const cities = livcashCityOptions(await getLivcashCities(true));
+          const { names, source } = await refreshLivcashCities();
+          if (source !== "live") {
+            const saved = await storage.getCarrierCities(storeId, "livcash");
+            if (saved.length) return res.json({ success: true, count: saved.length, source: "saved" });
+          }
+          const cities = livcashCityOptions(names);
           await storage.upsertCarrierCities(storeId, "livcash", accountId, cities);
-          return res.json({ success: true, count: cities.length });
+          return res.json({ success: true, count: cities.length, source });
         } catch {
-          return res.status(502).json({ message: "Impossible d’actualiser les villes depuis Livcash." });
+          return res.status(500).json({ message: "Impossible d’enregistrer les villes Livcash dans TajerGrow." });
         }
       }
 
