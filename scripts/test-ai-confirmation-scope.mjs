@@ -31,7 +31,7 @@ async function setup() {
   await pg.exec(`CREATE TABLE orders(id serial PRIMARY KEY,store_id int,status text,source text,customer_phone text,customer_name text,magasin_id int);
     CREATE TABLE products(id serial PRIMARY KEY,store_id int);
     CREATE TABLE order_items(id serial PRIMARY KEY,order_id int,product_id int);
-    CREATE TABLE meta_whatsapp_connections(store_id int,active boolean,is_default boolean,phone_number_id text);CREATE TABLE meta_whatsapp_magasin_senders(store_id int,magasin_id int,phone_number_id text);
+    CREATE TABLE meta_whatsapp_connections(store_id int,active boolean,is_default boolean,phone_number_id text,ai_enabled boolean);CREATE TABLE meta_whatsapp_magasin_senders(store_id int,magasin_id int,phone_number_id text);
  CREATE TABLE ai_settings(store_id int PRIMARY KEY,scope_mode text,enabled int,enabled_product_ids jsonb,system_prompt text,green_api_instance_id text,green_api_api_token text,openrouter_api_key text,openai_api_key text);
     CREATE TABLE ai_conversations(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text,status text,is_new_lead int DEFAULT 0,is_manual int,conversation_step int,meta_phone_number_id text);`);
   await pg.exec('CREATE TABLE stores(id int PRIMARY KEY); INSERT INTO stores VALUES (91), (92)');

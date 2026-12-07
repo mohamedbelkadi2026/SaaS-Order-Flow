@@ -8,7 +8,7 @@ import vm from 'node:vm';
 import {PGlite} from '@electric-sql/pglite';
 const read=p=>readFile(new URL('../'+p,import.meta.url),'utf8');
 const clean=s=>stripTypeScriptTypes(s.replace(/^import\s[\s\S]*?from\s+['"][^'"]+['"];?\n/gm,''),{mode:'transform'}).replace(/^export /gm,'');
-const core=vm.runInNewContext(clean(await read('server/meta-whatsapp-core.ts'))+';({metaPhone,MetaApiError})',{process:{env:{}}});
+const core=vm.runInNewContext(clean(await read('server/meta-whatsapp-core.ts'))+';({metaPhone,MetaApiError,metaAiAllowed})',{process:{env:{}}});
 const schema=vm.runInNewContext(clean(await read('server/meta-whatsapp-schema.ts'))+';META_WHATSAPP_SCHEMA_SQL');
 async function fixture(){
  const pg=new PGlite();await pg.exec(`CREATE TABLE stores(id int PRIMARY KEY);INSERT INTO stores VALUES(91),(92);

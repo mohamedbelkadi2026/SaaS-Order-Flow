@@ -9,14 +9,14 @@ import {currentMetaSender,withMetaSender,withoutMetaSender} from '../server/meta
 import {migrateMetaFixture,META_MULTI_NUMBER_SCHEMA_SQL} from './meta-multi-number-fixture.mjs';
 const read=p=>readFile(new URL('../'+p,import.meta.url),'utf8');
 const clean=s=>stripTypeScriptTypes(s.replace(/^import\s[\s\S]*?from\s+['"][^'"]+['"];?\n/gm,''),{mode:'transform'}).replace(/^export /gm,'');
-const core=vm.runInNewContext(clean(await read('server/meta-whatsapp-core.ts'))+';({metaPhone,MetaApiError,metaConnectionHealth})',{process:{env:{}}});
+const core=vm.runInNewContext(clean(await read('server/meta-whatsapp-core.ts'))+';({metaPhone,MetaApiError,metaConnectionHealth,metaAiAllowed})',{process:{env:{}}});
 const schema=vm.runInNewContext(clean(await read('server/meta-whatsapp-schema.ts'))+';META_WHATSAPP_SCHEMA_SQL');
 async function fixture(){
  const pg=new PGlite();await pg.exec(`CREATE TABLE stores(id integer PRIMARY KEY,owner_id int,name text);
  INSERT INTO stores VALUES(1,10,'Main'),(2,20,'Other'),(3,10,'Second shop');
- CREATE TABLE orders(id int PRIMARY KEY,store_id int,magasin_id int,order_number text,source text);
+ CREATE TABLE orders(id int PRIMARY KEY,store_id int,magasin_id int,order_number text,source text,created_at timestamptz DEFAULT now());
  INSERT INTO orders VALUES(11,1,3,'SITE-11','shopify'),(22,2,2,'SECRET','shopify');
- CREATE TABLE ai_conversations(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text);
+ CREATE TABLE ai_conversations(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text,status text DEFAULT 'active',is_manual int DEFAULT 0,last_message_at timestamptz DEFAULT now());
  CREATE TABLE ai_logs(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,role text,message text);`);
  await pg.exec(schema);await pg.exec(`INSERT INTO meta_whatsapp_connections(store_id,waba_id,phone_number_id,token_cipher,display_phone) VALUES(1,'999991','111111','old-token','+212611111111'),(2,'999992','333333','other-token','+212633333333');
  INSERT INTO meta_whatsapp_windows VALUES(1,'212600000001',now());
@@ -27,7 +27,7 @@ async function fixture(){
  const sent=[];const context={...core,pool,currentMetaSender,withMetaSender,createHash,Date,Buffer,URL,console,process:{env:{ENCRYPTION_KEY:'test'}},encrypt:x=>x,decrypt:x=>x,broadcastToStore(){},
   metaGraph:async(token,endpoint,options)=>{if(endpoint.includes('/phone_numbers'))return {data:[{id:'111111',display_phone_number:'+212611111111'},{id:'222222',display_phone_number:'+212622222222'},{id:'333333'}]};if(endpoint.endsWith('/subscribed_apps'))return {success:true};if(endpoint.includes('/message_templates'))return {data:[]};sent.push({token,endpoint,options});return {messages:[{id:'sent-'+sent.length}]};}};
  const service=vm.runInNewContext(clean(await read('server/meta-whatsapp-service.ts'))+';({getMetaConnection,saveMetaConnection,sendMetaMessage,metaWindowOpen,metaInboxPaused,queueMetaContent,flushMetaContent,metaTemplateSetup})',context);
- const inbox=vm.runInNewContext(clean(await read('server/meta-whatsapp-inbox.ts'))+';({META_INBOX_CHATS_SQL,META_INBOX_MESSAGES_SQL,recordMetaInboxMessage,registerMetaInboxRoutes})',{...context,...service});
+ const inbox=vm.runInNewContext(clean(await read('server/meta-whatsapp-inbox.ts'))+';({META_INBOX_CHATS_SQL,META_INBOX_MESSAGES_SQL,recordMetaInboxMessage,recordMetaManualEcho,registerMetaInboxRoutes})',{...context,...service});
  return {pg,pool,context,service,inbox,sent};
 }
 test('migration preserves existing numbers, histories and AI channels, and is repeatable',async()=>{
@@ -60,11 +60,15 @@ test('same customer has independent inbox, reply windows, manual pauses, consent
  assert.equal((await f.pool.query(f.inbox.META_INBOX_CHATS_SQL,[1,'','%%','222222'])).rows[0].orderId,null);
  const outcome={};assert.equal(await withMetaSender(1,'222222',()=>f.service.sendMetaMessage(1,phone,{type:'text',text:{body:'No window'}},outcome)),false);assert.equal(f.sent.length,0);
  await f.pool.query('INSERT INTO meta_whatsapp_windows(store_id,phone,phone_number_id,last_customer_message_at) VALUES($1,$2,$3,now())',[1,phone,'222222']);
+ assert.equal((await f.pool.query("SELECT state FROM meta_whatsapp_inbox WHERE message_id='second-message'")).rows[0].state,'done');
+ assert.equal(await withMetaSender(1,'222222',()=>f.service.sendMetaMessage(1,phone,{type:'text',text:{body:'No grant'}})),false);
+ assert.equal(await withMetaSender(1,'222222',()=>f.service.sendMetaMessage(1,phone,{type:'text',text:{body:'Manual reply'}},{manual:true})),true);
+ await f.pool.query("UPDATE meta_whatsapp_connections SET ai_enabled=true WHERE phone_number_id='222222'");
  for(const senderId of ['111111','222222'])await withMetaSender(1,senderId,async()=>{
   const out={requestKey:'same-key'};assert.equal(await f.service.sendMetaMessage(1,phone,{type:'text',text:{body:'Reply '+senderId}},out),true);
   assert.equal(await f.service.sendMetaMessage(1,phone,{type:'text',text:{body:'Reply '+senderId}},{requestKey:'same-key'}),true);
  });
- assert.deepEqual(f.sent.map(s=>s.endpoint),['111111/messages','222222/messages']);assert.deepEqual(f.sent.map(s=>s.token),['old-token','second-token']);
+ assert.deepEqual(f.sent.slice(1).map(s=>s.endpoint),['111111/messages','222222/messages']);assert.deepEqual(f.sent.slice(1).map(s=>s.token),['old-token','second-token']);
  await f.pool.query("INSERT INTO meta_whatsapp_threads(store_id,phone,phone_number_id,manual_until) VALUES(1,$1,'111111',now()+interval '10 minutes')",[phone]);
  assert.equal(await withMetaSender(1,'111111',()=>f.service.metaInboxPaused(1,phone)),true);
  assert.equal(await withMetaSender(1,'222222',()=>f.service.metaInboxPaused(1,phone)),false);
@@ -103,9 +107,16 @@ test('number-management endpoints enforce tenant ownership and keep credentials 
  const call=async(method,path,body={})=>{let status=200,data;const res={set(){return this;},status(n){status=n;return this;},json(v){data=v;return this;}};await endpoints.get(method+' /api/automation/meta/numbers'+path).at(-1)({user:{storeId:1},body},res);return {status,data};};
  for(const [key,h] of endpoints){assert.equal(h[0],auth);if(key.startsWith('POST')){assert.equal(h[1],admin);assert.equal(h[2],origin);}}
  const listing=await call('GET','');assert.equal(listing.data.numbers.length,2);assert.doesNotMatch(JSON.stringify(listing.data),/token_cipher|old-token|second-token|other-token/);assert.deepEqual(listing.data.magasins.map(m=>m.id),[1,3]);
+ assert.deepEqual(listing.data.numbers.map(n=>n.aiEnabled),[true,false]);
+ assert.equal((await call('POST','/ai',{phoneNumberId:'333333',enabled:true})).status,404);
+ assert.equal((await call('POST','/ai',{phoneNumberId:'222222',enabled:true})).status,200);
+ assert.equal((await call('GET','')).data.numbers.find(n=>n.phoneNumberId==='222222').aiEnabled,true);
  assert.equal((await call('POST','/default',{phoneNumberId:'333333'})).status,400);
  assert.equal((await f.service.getMetaConnection(1)).phone_number_id,'111111');
  assert.equal((await call('POST','/default',{phoneNumberId:'222222'})).status,200);assert.equal((await f.service.getMetaConnection(1)).phone_number_id,'222222');
+ const afterDefault=(await call('GET','')).data.numbers;
+ assert.equal(afterDefault.find(n=>n.phoneNumberId==='111111').aiEnabled,false);
+ assert.equal(afterDefault.find(n=>n.phoneNumberId==='222222').aiEnabled,true);
  assert.equal((await call('POST','/magasin',{magasinId:2,phoneNumberId:'222222'})).status,404);
  assert.equal((await call('POST','/magasin',{magasinId:3,phoneNumberId:'333333'})).status,400);
  assert.equal((await call('POST','/magasin',{magasinId:3,phoneNumberId:'111111'})).status,200);
@@ -124,4 +135,29 @@ test('actual outbound queue captures each sender and audio mode across asynchron
  await withMetaSender(1,'222222',()=>api.queueWhatsApp(1,'212600000001','Second'));
  release();for(let n=0;n<20&&deliveries.length<2;n++)await new Promise(r=>setTimeout(r,5));
  assert.deepEqual(deliveries,[['111111','212600000001','voice','First'],['222222','212600000001','text','Second']]);
+});
+
+test('Meta qualification blocks private chats, preserves linked customer orders and pauses on native manual replies',async()=>{
+ const f=await fixture();try {
+  const phone='212600000001',job={store_id:1,phone_number_id:'111111',phone,body:'سلام خويا، شخبارك'};
+  const route=await read('server/meta-whatsapp-routes.ts');
+  const from=route.indexOf('async function metaJobHasSalesContext(');
+  const to=route.indexOf('export async function processMetaJobs',from);
+  const sales=vm.runInNewContext(clean(await read('server/whatsapp-sales-entry.ts'))+';({salesOrderFollowUp})');
+  const qualified=vm.runInNewContext(clean(route.slice(from,to))+';metaJobHasSalesContext',{pool:f.pool,...sales});
+  assert.equal(await qualified({...job,phone:'212600000099'}),false);
+  assert.equal(await qualified({...job,phone:'212600000099',body:'كاميرا الفحص'}),false);
+  assert.equal(await qualified({...job,phone:'212600000099',referral_text:'عرض كاميرا الفحص'}),true);
+  assert.equal(await qualified(job),true);
+  assert.equal(await qualified({...job,phone_number_id:'222222'}),false);
+  await f.pool.query("UPDATE orders SET source='whatsapp' WHERE id=11");
+  assert.equal(await qualified(job),false);
+  await f.pool.query("UPDATE meta_whatsapp_inbox SET referral_text='عرض من الإعلان' WHERE message_id='old-message'");
+  assert.equal(await qualified(job),true);
+  await f.inbox.recordMetaManualEcho(await f.service.getMetaConnection(1),{to:phone,type:'text',timestamp:String(Math.floor(Date.now()/1000))});
+  const {rows}=await f.pool.query("SELECT manual_until>now()+interval '23 hours' AS paused FROM meta_whatsapp_threads WHERE store_id=1 AND phone_number_id='111111' AND phone=$1",[phone]);
+  assert.equal(rows[0].paused,true);
+  assert.equal(await f.service.sendMetaMessage(1,phone,{type:'text',text:{body:'AI'}},{requestKey:'automation-with-dedupe'}),false);
+  assert.equal(await f.service.sendMetaMessage(1,phone,{type:'text',text:{body:'Manual'}},{manual:true}),true);
+ }finally{await f.pg.close();}
 });

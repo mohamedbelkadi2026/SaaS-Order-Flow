@@ -22,7 +22,7 @@ async function fixture(){
  CREATE TABLE stock_movements(id serial,store_id int,order_id int,type text);
  CREATE TABLE ai_order_change_audit(id serial,store_id int,order_id int,conversation_id int,before_state jsonb,after_state jsonb);
  CREATE TABLE ai_settings(store_id int,enabled int,enabled_product_ids jsonb);
- CREATE TABLE meta_whatsapp_connections(store_id int,phone_number_id text,active boolean);
+ CREATE TABLE meta_whatsapp_connections(store_id int,phone_number_id text,active boolean,is_default boolean DEFAULT true,ai_enabled boolean);
  CREATE TABLE meta_whatsapp_messages(store_id int,phone_number_id text,request_key text);
  CREATE TABLE ai_logs(id serial,store_id int,order_id int,customer_phone text,role text,message text,meta_phone_number_id text,conv_id int);
  INSERT INTO products VALUES(1,37,'الماكينة',100,72900,NULL,NULL,'machine'),(2,37,'الشاحن',20,19900,NULL,NULL,'charger'),(3,99,'Foreign',99,1,NULL,NULL,NULL),(4,37,'القميص',5,25000,NULL,NULL,'shirt');

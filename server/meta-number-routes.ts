@@ -2,7 +2,7 @@ import type { Express } from 'express';
 import { requireAuth, requireAdmin } from './auth';
 import { pool } from './db';
 import { getMetaConnection, metaTemplateSetup } from './meta-whatsapp-service';
-import { metaConnectionHealth } from './meta-whatsapp-core';
+import { metaAiAllowed, metaConnectionHealth } from './meta-whatsapp-core';
 import { withMetaSender } from './meta-sender-context';
 
 export function registerMetaNumberRoutes(app: Express, sameOrigin: any) {
@@ -12,13 +12,13 @@ export function registerMetaNumberRoutes(app: Express, sameOrigin: any) {
   };
   app.get('/api/automation/meta/numbers',requireAuth,safe(async(req,res)=>{
     const store=req.user.storeId;
-    const numbers=(await pool.query(`SELECT phone_number_id,display_phone,active,is_default,voice_replies,
+    const numbers=(await pool.query(`SELECT phone_number_id,display_phone,active,is_default,voice_replies,ai_enabled,
       token_valid,token_checked_at,token_expires_at,data_access_expires_at,template_status,template_checked_at,template_error
       FROM meta_whatsapp_connections WHERE store_id=$1 ORDER BY is_default DESC,created_at,phone_number_id`,[store])).rows;
     const mappings=(await pool.query(`SELECT magasin_id,phone_number_id FROM meta_whatsapp_magasin_senders WHERE store_id=$1`,[store])).rows;
     const magasins=(await pool.query(`SELECT id,name FROM stores WHERE id=$1 OR owner_id=(SELECT owner_id FROM stores WHERE id=$1) ORDER BY id`,[store])).rows;
     res.json({numbers:numbers.map(c=>({phoneNumberId:c.phone_number_id,displayPhone:c.display_phone,active:c.active,isDefault:c.is_default,
-      voiceReplies:c.voice_replies,connectionHealth:metaConnectionHealth(c),template:metaTemplateSetup(c)})),mappings,magasins});
+      aiEnabled:metaAiAllowed(c),voiceReplies:c.voice_replies,connectionHealth:metaConnectionHealth(c),template:metaTemplateSetup(c)})),mappings,magasins});
   }));
   app.post('/api/automation/meta/numbers/default',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
     const store=req.user.storeId,phoneId=String(req.body?.phoneNumberId || '');
@@ -33,6 +33,17 @@ export function registerMetaNumberRoutes(app: Express, sameOrigin: any) {
       await client.query('UPDATE meta_whatsapp_connections SET is_default=true,updated_at=now() WHERE store_id=$1 AND phone_number_id=$2',[store,phoneId]);
       await client.query('COMMIT');res.json({ok:true});
     } catch(error) {await client.query('ROLLBACK');throw error;} finally {client.release();}
+  }));
+  app.post('/api/automation/meta/numbers/ai',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
+    const { phoneNumberId, enabled } = req.body || {};
+    if (typeof phoneNumberId !== 'string' || !/^\d{5,25}$/.test(phoneNumberId) || typeof enabled !== 'boolean') {
+      return res.status(400).json({message:'Choisissez un numéro et une autorisation valides.'});
+    }
+    const updated = await pool.query(`UPDATE meta_whatsapp_connections SET ai_enabled=$1,updated_at=now()
+      WHERE store_id=$2 AND phone_number_id=$3 AND active=true RETURNING phone_number_id`,
+      [enabled,req.user.storeId,phoneNumberId]);
+    if (!updated.rowCount) return res.status(404).json({message:'Numéro WhatsApp actif introuvable.'});
+    res.json({aiEnabled:enabled});
   }));
   app.post('/api/automation/meta/numbers/magasin',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
     const store=req.user.storeId,magasin=Number(req.body?.magasinId),phoneId=req.body?.phoneNumberId;

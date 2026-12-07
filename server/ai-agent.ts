@@ -7,6 +7,7 @@ import { withOrderMetaSender } from './meta-sender-routing';
 import {getAiCityContext,matchAiCarrierCity,resolveAiCityValues} from './ai-delivery-city';
 import {matchSalesEntryProduct,salesOrderFollowUp} from './whatsapp-sales-entry';
 import {sendMetaVoiceReply} from './meta-voice-reply';
+import {metaAiAllowed} from './meta-whatsapp-core';
 import { handleOrderChange, orderOfferContext } from "./ai-order-changes";
 import {mediaRequest,requestsVoiceReply,explicitConfirmation,explicitProductSwitch,validatedDeliveryInfo,unverifiedConfirmationClaim,unverifiedAdditionClaim} from './ai-order-guards';
 import {WASELEX_CITIES_SEED} from './seed-data/waselex-cities';
@@ -355,7 +356,8 @@ async function storeHasAIKey(storeId: number): Promise<boolean> {
 
 async function storeCanAutoConfirm(storeId: number): Promise<boolean> {
   if (!Number.isSafeInteger(storeId) || storeId <= 0) return false;
-  return await storeHasAIKey(storeId) && await isGreenApiConfigured(storeId);
+  const meta = await getMetaConnection(storeId);
+  return (meta ? metaAiAllowed(meta) : await isGreenApiConfigured(storeId)) && await storeHasAIKey(storeId);
 }
 
 /* ── Keyword banks ───────────────────────────────────────────── */
@@ -592,7 +594,7 @@ function parseAIDecision(raw: string): AIDecision {
 
 /* ── WhatsApp message queue (per-store rate limiter) ─────────── */
 const VOICE_DARIJA_STYLE = `VOICE REPLY STYLE — the customer sent a voice note or explicitly asked to hear the answer:
-- Answer the actual question directly, in everyday Moroccan Darija, as a short WhatsApp voice note. Do not introduce or repeat a transcription.
+- Write the words as a Moroccan would say them aloud: use واش، بغيت، دابا، راه، ديالك، كنصيفطو and نهار as appropriate. Say التوصيل كياخد جوج أيام instead of يستغرق التوصيل يومين. Use short, natural phrases. Preserve product names, addresses, quantities and prices. Do not introduce or repeat a transcription.
 - Use Moroccan wording: شنو، واش، دابا، ديالك، بغيت، نقدر، غادي، ما كاينش. Avoid MSA wording such as ماذا، هل، الآن، سوف، أستطيع، يرجى، شكراً لتواصلكم.
 - Keep the reply warm and brief, with natural spoken phrasing; no headings, lists, emojis, scripted introductions or reading-out-loud framing.
 - Preserve every verified name, number, price, quantity and address. All existing order review and confirmation rules still apply.

@@ -19204,7 +19204,7 @@ function ensureHeaders(sheet) {
       const storeName = req.user?.username ?? "TajerGrow";
       const testMsg = `✅ *Test TajerGrow AI* — La connexion WhatsApp de votre boutique "${storeName}" est opérationnelle. Les confirmations automatiques sont actives. 🚀`;
       const { sendWhatsAppMessage } = await import("./whatsapp-service");
-      const ok = await sendWhatsAppMessage(`+${testPhone}`, testMsg, storeId);
+      const ok = await sendWhatsAppMessage(`+${testPhone}`, testMsg, storeId, {manual:true});
       if (ok) {
         console.log(`[WhatsApp:${storeId}] ✅ Test message sent to ${testPhone}`);
         res.json({ ok: true, message: `Message de test envoyé à +${testPhone}` });
@@ -19774,7 +19774,7 @@ function ensureHeaders(sheet) {
       await storage.updateAiConversationLastMessage(conv.id, message);
       broadcastToStore(conv.storeId, "message", { conversationId: conv.id, role: "admin", content: message, ts: Date.now() });
       const { sendWhatsAppMessage } = await import("./whatsapp-service");
-      const sent = await sendWhatsAppMessage(conv.customerPhone, message, conv.storeId);
+      const sent = await sendWhatsAppMessage(conv.customerPhone, message, conv.storeId, {manual:true});
       if (!sent) return res.status(502).json({ message: "Message non envoyé. Vérifiez la connexion Green API de ce magasin." });
       res.json({ success: true, autopaused });
       };
@@ -19790,7 +19790,7 @@ function ensureHeaders(sheet) {
     const { phone, message } = req.body;
     if (!phone || !message) return res.status(400).json({ message: "phone et message requis" });
     const { sendWhatsAppMessage } = await import("./whatsapp-service");
-    const ok = await sendWhatsAppMessage(phone, message, req.user!.storeId!);
+    const ok = await sendWhatsAppMessage(phone, message, req.user!.storeId!, {manual:true});
     res.json({ success: ok });
   });
 

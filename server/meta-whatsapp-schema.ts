@@ -13,6 +13,7 @@ ALTER TABLE meta_whatsapp_connections ADD COLUMN IF NOT EXISTS data_access_expir
 ALTER TABLE meta_whatsapp_connections ADD COLUMN IF NOT EXISTS template_status text NOT NULL DEFAULT 'NOT_CREATED';
 ALTER TABLE meta_whatsapp_connections ADD COLUMN IF NOT EXISTS template_checked_at timestamptz;
 ALTER TABLE meta_whatsapp_connections ADD COLUMN IF NOT EXISTS template_error text;
+ALTER TABLE meta_whatsapp_connections ADD COLUMN IF NOT EXISTS ai_enabled boolean;
 ALTER TABLE meta_whatsapp_connections ADD COLUMN IF NOT EXISTS voice_replies boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS meta_whatsapp_consents (
  store_id integer NOT NULL REFERENCES stores(id) ON DELETE CASCADE, phone text NOT NULL,

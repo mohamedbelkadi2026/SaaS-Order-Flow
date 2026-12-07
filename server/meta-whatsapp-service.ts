@@ -6,10 +6,10 @@ import { pool } from './db';
 import {broadcastToStore} from './sse';
 import {prepareMetaMedia,MetaMediaError} from './meta-media';
 import { encrypt, decrypt } from './crypto';
-import { metaGraph, metaPhone, MetaApiError, metaTemplate, usableMetaOrderTemplate, metaTokenMetadata, metaConnectionHealth, META_ORDER_TEMPLATE_BODY, META_ORDER_BUTTONS } from './meta-whatsapp-core';
+import { metaGraph, metaPhone, metaAiAllowed, MetaApiError, metaTemplate, usableMetaOrderTemplate, metaTokenMetadata, metaConnectionHealth, META_ORDER_TEMPLATE_BODY, META_ORDER_BUTTONS } from './meta-whatsapp-core';
 
-export interface MetaConnection {is_default?:boolean;voice_replies?:boolean;store_id:number;waba_id:string;phone_number_id:string;display_phone:string;token_cipher:string;active:boolean;template_name:string;template_language:string;template_status?:string;template_checked_at?:string|null;template_error?:string|null;token_valid?:boolean|null;token_checked_at?:string|null;token_expires_at?:string|null;data_access_expires_at?:string|null;}
-export interface MetaOutcome {error?:string;uncertain?:boolean;messageId?:string;requestKey?:string;}
+export interface MetaConnection {is_default?:boolean;ai_enabled?:boolean|null;voice_replies?:boolean;store_id:number;waba_id:string;phone_number_id:string;display_phone:string;token_cipher:string;active:boolean;template_name:string;template_language:string;template_status?:string;template_checked_at?:string|null;template_error?:string|null;token_valid?:boolean|null;token_checked_at?:string|null;token_expires_at?:string|null;data_access_expires_at?:string|null;}
+export interface MetaOutcome {error?:string;uncertain?:boolean;messageId?:string;requestKey?:string;manual?:boolean;}
 export async function getMetaConnection(storeId:number,phoneNumberId?:string):Promise<MetaConnection|null> {
  if (!Number.isSafeInteger(storeId) || storeId<=0) throw new Error('Magasin invalide.');
  const selected=phoneNumberId ?? currentMetaSender(storeId);
@@ -151,7 +151,8 @@ export async function sendMetaMessage(storeId:number,phone:string,payload:Record
   if(connection && !currentMetaSender(storeId))return withMetaSender(storeId,connection.phone_number_id,()=>sendMetaMessage(storeId,phone,payload,outcome,confirmationOrderId));
   if (!connection?.active) throw new Error('Connexion WhatsApp officielle désactivée. Reconnectez ce magasin.');
   const recipient=metaPhone(phone);
-  if(!outcome.requestKey && await metaInboxPaused(storeId,recipient)){outcome.error='Réponse automatique en pause pendant la prise en charge manuelle.';return false;}
+  if (!outcome.manual && !metaAiAllowed(connection)) { outcome.error='IA désactivée pour ce numéro WhatsApp.'; return false; }
+  if(!outcome.manual && await metaInboxPaused(storeId,recipient)){outcome.error='Réponse automatique en pause pendant la prise en charge manuelle.';return false;}
   if (payload.type==='template') {
    const checkoutConsent = confirmationOrderId !== undefined && (await pool.query(
     `SELECT 1 FROM orders WHERE id=$1 AND store_id=$2 AND status='nouveau'
@@ -216,6 +217,7 @@ export async function sendMetaFile(storeId:number,phone:string,url:string,fileNa
  try{
   c=await getMetaConnection(storeId);
   if(c && !currentMetaSender(storeId))return withMetaSender(storeId,c.phone_number_id,()=>sendMetaFile(storeId,phone,url,fileName,caption,outcome));
+  if (!outcome.manual && !metaAiAllowed(c)) { outcome.error='IA désactivée pour ce numéro WhatsApp.'; return false; }
   if(!c?.active || !await metaWindowOpen(storeId,phone)){outcome.error='Fenêtre WhatsApp fermée ou connexion désactivée.';return false;}
   const parsed=new URL(url,process.env.PUBLIC_APP_URL || 'https://www.tajergrow.com');
   const ext=parsed.pathname.split('.').pop()?.toLowerCase() || '';
@@ -250,15 +252,15 @@ export async function sendMetaFile(storeId:number,phone:string,url:string,fileNa
  }catch(error){await rememberMetaAuthFailure(c,error);outcome.error=error instanceof MetaMediaError?error.message:error instanceof MetaApiError?`Meta refuse le média (code ${error.code}).`:'Fichier inaccessible ou envoi du média impossible.';return false;}
 }
 export async function queueMetaContent(storeId:number,orderId:number,phone:string,kind:string,content:string) {
- const c=await getMetaConnection(storeId);if(!c)throw new Error('Connexion WhatsApp absente.');
+ const c=await getMetaConnection(storeId);if(!c || !metaAiAllowed(c))return;
  const key=createHash('sha256').update(JSON.stringify([storeId,c.phone_number_id,orderId,kind,content])).digest('hex');
  await pool.query(`INSERT INTO meta_whatsapp_content_queue(store_id,order_id,phone,kind,content,dedupe_key,phone_number_id)
  VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(dedupe_key) DO NOTHING`,[storeId,orderId,metaPhone(phone),kind,content,key,c.phone_number_id]);
 }
 export async function flushMetaContent(storeId:number,phone:string):Promise<void> {
- const c=await getMetaConnection(storeId);if(!c)return;
+ const c=await getMetaConnection(storeId);if(!c || !metaAiAllowed(c))return;
  if(!currentMetaSender(storeId))return withMetaSender(storeId,c.phone_number_id,()=>flushMetaContent(storeId,phone));
- const recipient=metaPhone(phone);if(!await metaWindowOpen(storeId,recipient))return;
+ const recipient=metaPhone(phone);if(await metaInboxPaused(storeId,recipient) || !await metaWindowOpen(storeId,recipient))return;
  const jobs=(await pool.query(`UPDATE meta_whatsapp_content_queue SET state='sending' WHERE id IN
  (SELECT id FROM meta_whatsapp_content_queue WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3 AND state='pending' ORDER BY id LIMIT 20 FOR UPDATE SKIP LOCKED) RETURNING *`,[storeId,recipient,c.phone_number_id])).rows;
  for(const job of jobs.sort((a:any,b:any)=>Number(a.id)-Number(b.id))){

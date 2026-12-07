@@ -139,13 +139,13 @@ export async function runDeliveryFollowups(){
   const rows=(await pool.query(`SELECT o.*,f.phone_number_id,f.enabled_at FROM orders o
    JOIN LATERAL (SELECT c.meta_phone_number_id FROM ai_conversations c WHERE c.store_id=o.store_id AND c.order_id=o.id AND c.meta_phone_number_id IS NOT NULL ORDER BY c.id DESC LIMIT 1) c ON true
    JOIN meta_delivery_followup_settings f ON f.store_id=o.store_id AND f.phone_number_id=c.meta_phone_number_id AND f.enabled=true
-   JOIN meta_whatsapp_connections m ON m.store_id=f.store_id AND m.phone_number_id=f.phone_number_id AND m.active=true
+   JOIN meta_whatsapp_connections m ON m.store_id=f.store_id AND m.phone_number_id=f.phone_number_id AND m.active=true AND coalesce(m.ai_enabled,m.is_default)=true
    JOIN ai_settings a ON a.store_id=o.store_id AND a.enabled=1
    LEFT JOIN ai_delivery_followup_state s ON s.store_id=o.store_id AND s.order_id=o.id AND s.phone_number_id=f.phone_number_id
    WHERE o.created_at>now()-interval '45 days'
    ORDER BY s.updated_at NULLS FIRST,o.id LIMIT 100`)).rows;
   for(const row of rows)try{await observe(row,row);}catch{console.warn('[AI delivery followup] Order observation deferred');}
-  const events=(await pool.query("SELECT e.* FROM ai_delivery_followup_events e JOIN meta_delivery_followup_settings f ON f.store_id=e.store_id AND f.phone_number_id=e.phone_number_id AND f.enabled=true WHERE e.state='pending' AND e.next_attempt_at<=now() ORDER BY e.id LIMIT 20")).rows;
+  const events=(await pool.query("SELECT e.* FROM ai_delivery_followup_events e JOIN meta_delivery_followup_settings f ON f.store_id=e.store_id AND f.phone_number_id=e.phone_number_id AND f.enabled=true JOIN meta_whatsapp_connections m ON m.store_id=e.store_id AND m.phone_number_id=e.phone_number_id AND m.active=true AND coalesce(m.ai_enabled,m.is_default)=true WHERE e.state='pending' AND e.next_attempt_at<=now() ORDER BY e.id LIMIT 20")).rows;
   for(const event of events)try{await deliver(event);}catch{await pool.query("UPDATE ai_delivery_followup_events SET next_attempt_at=now()+interval '5 minutes',error='Suivi temporairement indisponible' WHERE id=$1 AND state='pending'",[event.id]);}
  }catch{console.warn('[AI delivery followup] Batch temporarily unavailable');}finally{busy=false;}
 }
