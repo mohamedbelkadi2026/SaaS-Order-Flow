@@ -37,6 +37,7 @@ async function setup() {
   await pg.exec('CREATE TABLE stores(id int PRIMARY KEY); INSERT INTO stores VALUES (91), (92)');
   await pg.exec(await read('migrations/2026_12_06_whatsapp_auto_settings.sql'));
   await pg.exec(await read('migrations/2026_10_28_ai_confirmation_candidates.sql'));
+  await pg.exec("INSERT INTO meta_whatsapp_connections VALUES (91,true,true,'111111',NULL)");
   const db = drizzle(pg), sent = [], logs = [], lockSql = [];
   const autoSettingsSource = (await read('server/whatsapp-auto-settings.ts')).replace(/^import .*;$/gm, '').replaceAll('export ', '');
   const autoSettings = vm.runInNewContext(strip(autoSettingsSource + '\n({getWaAutoSettings,saveWaAutoSettings})'),

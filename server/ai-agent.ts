@@ -16,7 +16,7 @@ import OpenAI from "openai";
 import { storage } from "./storage";
 import { broadcastToStore } from "./sse";
 import { getMetaConnection, metaWindowOpen, sendMetaOrderTemplate, queueMetaContent } from "./meta-whatsapp-service";
-import { sendWhatsAppMessage, sendWhatsAppImage, sendWhatsAppFile, sendWhatsAppButtons, isGreenApiConfigured } from "./whatsapp-service";
+import { sendWhatsAppMessage, sendWhatsAppImage, sendWhatsAppFile, sendWhatsAppButtons } from "./whatsapp-service";
 import { db } from "./db";
 import { products, productVariants, orderItems, orders, stores, aiConversations } from "@shared/schema";
 import { eq, and, sql } from "drizzle-orm";
@@ -357,7 +357,7 @@ async function storeHasAIKey(storeId: number): Promise<boolean> {
 async function storeCanAutoConfirm(storeId: number): Promise<boolean> {
   if (!Number.isSafeInteger(storeId) || storeId <= 0) return false;
   const meta = await getMetaConnection(storeId);
-  return (meta ? metaAiAllowed(meta) : await isGreenApiConfigured(storeId)) && await storeHasAIKey(storeId);
+  return metaAiAllowed(meta) && await storeHasAIKey(storeId);
 }
 
 /* ── Keyword banks ───────────────────────────────────────────── */
@@ -1136,7 +1136,7 @@ async function triggerAIForNewOrderInner(
   console.log(`[WEBHOOK]: New order received for ${customerName} | Order #${orderId} | Store: ${storeId}`);
 
   if (!(await storeCanAutoConfirm(storeId))) {
-    console.error(`[AI] ❌ BLOCKED: Missing store-owned AI key or Green API connection for store ${storeId}. Configure this store’s own AI key and Green API connection in Automation → IA Confirmation.`);
+    console.error(`[AI] ❌ BLOCKED: Missing an AI key or an official WhatsApp number authorized for AI in store ${storeId}.`);
     return;
   }
 
@@ -1200,8 +1200,9 @@ async function triggerAIForNewOrderInner(
     ], storeId, undefined, undefined, buttonOutcome);
     const accepted = buttonsAccepted || (!needsTemplate && !buttonOutcome.uncertain && await sendWhatsAppMessage(customerPhone, firstMessage, storeId, textOutcome));
     if (!accepted) {
+      const error = textOutcome.error || buttonOutcome.error || "Envoi WhatsApp non accepté. Consultez Messages WhatsApp.";
+      await storage.updateAiConversationLastMessage(conv.id, error);
       await storage.updateAiConversationStatus(conv.id, "send_failed");
-      const error = textOutcome.error || buttonOutcome.error || "Envoi WhatsApp non accepté. Consultez le journal Green API de ce magasin.";
       await storage.createAiLog({ storeId, orderId, customerPhone, role: "system", message: error });
       broadcastToStore(storeId, "ai_error", { conversationId: conv.id, error });
       return;
@@ -1524,10 +1525,10 @@ export async function handleIncomingMessage(
 
     // ── AI key gate — block AI reply but message is already visible in Live Chat ──
     if (!(await storeCanAutoConfirm(storeId))) {
-      console.warn(`[AI] ⚠️ No API key — message logged to conv ${conv.id} but AI cannot reply. Configure this store’s own AI key and Green API connection.`);
+      console.warn(`[AI] ⚠️ No API key — message logged to conv ${conv.id} but AI cannot reply. Configure this store’s own AI key and official WhatsApp connection.`);
       broadcastToStore(storeId, "ai_error", {
         conversationId: conv.id, customerPhone, customerName: conv.customerName,
-        error: "Connectez votre propre Green API et votre clé OpenRouter dans Automation → IA Confirmation.",
+        error: "Connectez votre numéro WhatsApp officiel et configurez votre clé IA dans Connexion WhatsApp.",
         isKeyError: true,
       });
       return;
@@ -2116,7 +2117,7 @@ export async function handleIncomingMessage(
       // ── Numbered catalog selection: customer replies with just a number ──
       // after being shown a list (e.g. "2") — resolve directly against the
       // list shown, since browsing a full catalog can't use real clickable
-      // buttons (Green API caps interactive buttons at 3 per message).
+      // buttons (WhatsApp caps interactive buttons at 3 per message).
       let numberSelectionProductId: number | null = null;
       const bareNumberMatch = customerMessage.trim().match(/^(\d+)$/);
       if (bareNumberMatch && conv.lastShownProductList?.length) {

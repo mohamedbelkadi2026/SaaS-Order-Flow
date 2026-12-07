@@ -60,7 +60,7 @@ export function registerWhatsappMediaRoutes(app: Express, requireAuth: RequestHa
         }
         try {
           const relativeUrl = `/uploads/whatsapp/${req.user.storeId}/${req.file.filename}`;
-          // Green API must be able to fetch the file from outside the application.
+          // Keep the existing public URL for previews and stored product media.
           const base = process.env.PUBLIC_APP_URL || `${req.protocol}://${req.get("host")}`;
           const url = new URL(relativeUrl, base).href;
           res.set("Cache-Control", "no-store");

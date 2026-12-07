@@ -99,13 +99,6 @@ export function registerMetaWhatsappRoutes(app:Express){
   await pool.query("UPDATE meta_whatsapp_connections SET active=false,token_cipher='',updated_at=now() WHERE store_id=$1 AND phone_number_id=$2",[req.user.storeId,currentMetaSender(req.user.storeId)]);
   res.json({disconnected:true});
  }));
- app.post('/api/automation/meta/use-green',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
-  if(Number((await pool.query('SELECT 1 FROM meta_whatsapp_connections WHERE store_id=$1',[req.user.storeId])).rowCount)>1)return res.status(409).json({message:'Le retour à Green API est réservé aux comptes ayant un seul numéro officiel.'});
-  await pool.query("UPDATE meta_whatsapp_content_queue SET state='cancelled' WHERE store_id=$1 AND state='pending'",[req.user.storeId]);
-  await pool.query('DELETE FROM meta_whatsapp_magasin_senders WHERE store_id=$1',[req.user.storeId]);
-  await pool.query("UPDATE meta_whatsapp_connections SET active=false,is_default=false,token_cipher='',updated_at=now() WHERE store_id=$1",[req.user.storeId]);
-  res.json({provider:'green'});
- }));
  app.post('/api/automation/meta/test',requireAuth,requireAdmin,sameOrigin,safe(async(req,res)=>{
   const input=z.object({phone:z.string().min(8).max(30),type:z.enum(['text','buttons','image','audio','voice','video','template']),url:z.string().max(2048).optional(),consent:z.literal(true)}).parse(req.body);
   const phone=metaPhone(input.phone),store=req.user.storeId,outcome:{error?:string;uncertain?:boolean;messageId?:string;manual:boolean}={manual:true};

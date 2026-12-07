@@ -13,9 +13,9 @@ const schema=vm.runInNewContext(clean(await read('server/meta-whatsapp-schema.ts
 async function fixture(){
  const pg=new PGlite();await pg.exec(`CREATE TABLE stores(id int PRIMARY KEY);INSERT INTO stores VALUES(91),(92);
  CREATE TABLE orders(id int PRIMARY KEY,store_id int,order_number text,source text);
- CREATE TABLE ai_conversations(id int PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text);
+ CREATE TABLE ai_conversations(id int PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text,created_order_id int,status text,last_message text,last_message_at timestamptz DEFAULT now(),created_at timestamptz DEFAULT now());
  INSERT INTO orders VALUES(1,91,'SITE-123','shopify'),(2,92,'SECRET-456','shopify');
- INSERT INTO ai_conversations VALUES(1,91,1,'0612345678','Site buyer'),(2,92,2,'0612345678','Foreign buyer');`);
+ INSERT INTO ai_conversations(id,store_id,order_id,customer_phone,customer_name) VALUES(1,91,1,'0612345678','Site buyer'),(2,92,2,'0612345678','Foreign buyer');`);
  await pg.exec(schema);await pg.exec(schema);
  const pool={query:async(sql,args)=>{const r=await pg.query(sql,args);return {...r,rowCount:r.affectedRows || r.rows.length};}};
  await pool.query(`INSERT INTO meta_whatsapp_connections(store_id,waba_id,phone_number_id,token_cipher,active) VALUES(91,'999991','111111','token91',true),(92,'999992','222222','token92',true)`);await migrateMetaFixture(pg);
@@ -40,12 +40,17 @@ test('raw inbound inbox works without AI, isolates tenants, deduplicates and dis
  await f.record();await f.record('212612345678');await f.record('212601687137',92);
  const message={id:'dedupe',from:'212601687137',type:'image',image:{id:'444444',mime_type:'image/jpeg',caption:'Product'}};
  await f.api.recordMetaInboxMessage({store_id:91,phone_number_id:'111111'},message,null,null,[]);await f.api.recordMetaInboxMessage({store_id:91,phone_number_id:'111111'},message,null,null,[]);
- const chats=await f.call('GET','/api/automation/meta/inbox/chats');assert.equal(chats.status,200);assert.equal(chats.data.chats.length,2);
+ await f.pool.query("INSERT INTO orders VALUES(3,91,'WA-3',' WhatsApp '),(4,91,'FAILED-4','woocommerce')");
+ await f.pool.query("INSERT INTO ai_conversations(id,store_id,order_id,created_order_id,customer_phone,customer_name,meta_phone_number_id,status,last_message) VALUES(3,91,NULL,3,'212601687137','Direct buyer','111111','confirmed',NULL),(4,91,4,NULL,'0612345680','Site buyer','111111','send_failed','Modèle indisponible')");
+ const chats=await f.call('GET','/api/automation/meta/inbox/chats');assert.equal(chats.status,200);assert.equal(chats.data.chats.length,3);
+ const failed=chats.data.chats.find(c=>c.id==='212612345680');
+ assert.equal(failed.confirmationError,'Modèle indisponible');assert.equal(failed.orderNumber,'FAILED-4');assert.equal(failed.unreadCount,0);
+ assert.equal((await f.call('GET','/api/automation/meta/inbox/messages',{query:{phone:failed.id}})).status,200);
  const direct=chats.data.chats.find(c=>c.id==='212601687137'),site=chats.data.chats.find(c=>c.id==='212612345678');
- assert.equal(direct.origin,'direct');assert.equal(direct.unreadCount,2);assert.equal(direct.name,'Own contact');assert.equal(site.origin,'order');assert.equal(site.orderNumber,'SITE-123');
+ assert.equal(direct.origin,'direct');assert.equal(direct.orderNumber,'WA-3');assert.equal(direct.unreadCount,2);assert.equal(direct.name,'Own contact');assert.equal(site.origin,'order');assert.equal(site.orderNumber,'SITE-123');
  const foreign=await f.call('GET','/api/automation/meta/inbox/chats',{query:{search:'Foreign'}});assert.equal(foreign.data.chats.length,0);
  const scoped=await f.call('GET','/api/automation/meta/inbox/chats',{store:92});assert.equal(scoped.data.chats.length,1);assert.equal(scoped.data.chats[0].name,'Foreign contact');
- assert.equal((await f.pool.query('SELECT count(*)::int n FROM orders')).rows[0].n,2);
+ assert.equal((await f.pool.query('SELECT count(*)::int n FROM orders')).rows[0].n,4);
  assert.equal((await f.pool.query("SELECT state FROM meta_whatsapp_inbox WHERE message_id='dedupe'")).rows[0].state,'done');
  assert.equal(f.events.filter(e=>e[0]===91).length,3);
  await f.record('212600000003',91,{referral:{source_type:'ad',headline:'ماكينة تنعيم الجدران',body:'عرض اليوم'}});

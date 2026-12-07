@@ -16,7 +16,7 @@ async function fixture(){
  INSERT INTO stores VALUES(1,10,'Main'),(2,20,'Other'),(3,10,'Second shop');
  CREATE TABLE orders(id int PRIMARY KEY,store_id int,magasin_id int,order_number text,source text,created_at timestamptz DEFAULT now());
  INSERT INTO orders VALUES(11,1,3,'SITE-11','shopify'),(22,2,2,'SECRET','shopify');
- CREATE TABLE ai_conversations(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text,status text DEFAULT 'active',is_manual int DEFAULT 0,last_message_at timestamptz DEFAULT now());
+ CREATE TABLE ai_conversations(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text,status text DEFAULT 'active',is_manual int DEFAULT 0,last_message_at timestamptz DEFAULT now(), created_at timestamptz DEFAULT now(), created_order_id int, last_message text);
  CREATE TABLE ai_logs(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,role text,message text);`);
  await pg.exec(schema);await pg.exec(`INSERT INTO meta_whatsapp_connections(store_id,waba_id,phone_number_id,token_cipher,display_phone) VALUES(1,'999991','111111','old-token','+212611111111'),(2,'999992','333333','other-token','+212633333333');
  INSERT INTO meta_whatsapp_windows VALUES(1,'212600000001',now());

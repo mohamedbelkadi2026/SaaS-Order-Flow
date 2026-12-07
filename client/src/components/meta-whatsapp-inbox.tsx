@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
 import {ArrowLeft,Loader2,MessageCircle,RefreshCw,Send} from 'lucide-react';
 
-type Chat={id:string;name:string;lastAt:string;preview:string;unreadCount:number;origin:'direct'|'order';orderId:number|null;orderNumber:string|null;orderSource:string|null;manualPaused:boolean};
+type Chat={id:string;name:string;lastAt:string;preview:string;unreadCount:number;origin:'direct'|'order';orderId:number|null;orderNumber:string|null;orderSource:string|null;confirmationError:string|null;manualPaused:boolean};
 type Message={id:string;at:string;outgoing:boolean;type:string;text:string;senderName:string|null;status:string;errorCode:number|null;role:string;mediaUrl:string|null};
 type History={messages:Message[];hasMore:boolean;before:string|null;beforeId:string|null;readThrough:string|null;windowOpen:boolean};
 async function request<T>(url:string,options?:RequestInit):Promise<T>{
@@ -12,7 +12,7 @@ async function request<T>(url:string,options?:RequestInit):Promise<T>{
 }
 const post=(url:string,body:unknown)=>request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 const time=(at:string)=>new Date(at).toLocaleString('fr-MA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-export default function MetaWhatsappInbox(){
+export default function MetaWhatsappInbox({onConnect}: {onConnect: () => void}){
  const {data:numberList}=useMetaNumbers();const [selectedId,setSelectedId]=useState('');const senderId=selectedId||numberList?.numbers.find(n=>n.isDefault)?.phoneNumberId||numberList?.numbers[0]?.phoneNumberId||'';
  const qc=useQueryClient();const [phone,setPhone]=useState<string|null>(null),[search,setSearch]=useState(''),[searchQuery,setSearchQuery]=useState('');
  const [filter,setFilter]=useState<'all'|'unread'|'direct'|'order'>('all');const [draft,setDraft]=useState('');
@@ -25,7 +25,7 @@ export default function MetaWhatsappInbox(){
  const refresh=()=>{qc.invalidateQueries({queryKey:['/api/automation/meta/inbox/chats']});qc.invalidateQueries({queryKey:['/api/automation/meta/inbox/messages']});};
  useEffect(()=>{
   const events=new EventSource('/api/automation/events',{withCredentials:true});
-  const update=()=>refresh();events.addEventListener('whatsapp_inbox',update);events.addEventListener('meta_message_status',update);events.onopen=update;
+  const update=()=>refresh();events.addEventListener('whatsapp_inbox',update);events.addEventListener('meta_message_status',update);events.addEventListener('ai_error',update);events.onopen=update;
   return()=>events.close();
  },[]);
  const send=useMutation({mutationFn:(input:{phone:string;message:string;requestId:string;senderId:string})=>post('/api/automation/meta/inbox/messages',input),retry:false,
@@ -45,8 +45,9 @@ export default function MetaWhatsappInbox(){
   }catch(e){if(selectedRef.current===selectedThread)setOldError((e as Error).message);}finally{setLoadingOlder(false);}
  };
  return <div className="space-y-3">
-  <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-bold text-zinc-800">Messages WhatsApp</h2><p className="text-xs text-zinc-500">Tous les messages reçus sur votre numéro officiel. L’IA démarre sur un produit autorisé ou un message publicitaire qui l’identifie ; les messages personnels restent dans la boîte de réception.</p></div><button type="button" aria-label="Actualiser la messagerie" onClick={refresh} className="rounded-lg border bg-white p-2"><RefreshCw className={`h-4 w-4 ${chats.isFetching?'animate-spin':''}`}/></button></div>
+  <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-bold text-zinc-800">Messages WhatsApp</h2><p className="text-xs text-zinc-500">Commandes du site et conversations directes sur vos numéros officiels.</p></div><button type="button" aria-label="Actualiser la messagerie" onClick={refresh} className="rounded-lg border bg-white p-2"><RefreshCw className={`h-4 w-4 ${chats.isFetching?'animate-spin':''}`}/></button></div>
   {!!numberList?.numbers.length&&<label className="block text-sm font-medium">Boîte de réception<select aria-label="Numéro de la boîte WhatsApp" value={senderId} onChange={e=>{setSelectedId(e.target.value);setPhone(null);}} className="ml-3 rounded-lg border bg-white p-2">{numberList.numbers.map(n=><option key={n.phoneNumberId} value={n.phoneNumberId}>{n.displayPhone||n.phoneNumberId}{n.isDefault?' · Par défaut':''}{!n.active?' · Déconnecté':''}</option>)}</select></label>}
+  {numberList && !numberList.numbers.length&&<p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800"><button type="button" onClick={onConnect} className="font-semibold underline">Connectez un numéro WhatsApp officiel</button> pour recevoir et envoyer des messages.</p>}
   {chats.data && !chats.data.connected&&<p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Connectez votre numéro dans Connexion WhatsApp pour recevoir les nouveaux messages et répondre. L’historique déjà reçu reste consultable.</p>}
   <div className="grid h-[74vh] min-h-[500px] grid-cols-1 overflow-hidden rounded-2xl border bg-white md:grid-cols-[340px_minmax(0,1fr)]">
    <aside className={`${phone?'hidden md:flex':'flex'} min-h-0 flex-col border-r`}>
@@ -55,10 +56,10 @@ export default function MetaWhatsappInbox(){
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto">
      {chats.isLoading&&<Loader2 className="m-6 animate-spin"/>}{chats.isError&&<p role="alert" className="p-4 text-sm text-red-600">{chats.error.message}</p>}
-     {!chats.isLoading&&!chats.isError&&!list.length&&<p className="p-6 text-center text-sm text-zinc-500">Aucun message dans cette vue. Une nouvelle discussion apparaît dès réception de son premier message.</p>}
+     {!chats.isLoading&&!chats.isError&&!list.length&&<p className="p-6 text-center text-sm text-zinc-500">Aucun message dans cette vue. Les discussions apparaissent dès le premier envoi ou message reçu.</p>}
      {list.map(chat=><button type="button" key={chat.id} onClick={()=>setPhone(chat.id)} className={`block w-full border-b p-4 text-left ${chat.id===phone?'bg-emerald-50':'hover:bg-zinc-50'}`}>
       <div className="flex items-center justify-between gap-2"><span className="truncate text-sm font-bold">{chat.name}</span><span className="shrink-0 text-[10px] text-zinc-400">{time(chat.lastAt)}</span></div>
-      <div className="my-1 flex items-center gap-2"><span className={`rounded px-1.5 py-0.5 text-[10px] ${chat.origin==='order'?'bg-indigo-50 text-indigo-700':'bg-emerald-100 text-emerald-800'}`}>{chat.origin==='order'?`Commande site · ${chat.orderNumber || '#'+chat.orderId}`:'WhatsApp direct'}</span>{chat.unreadCount>0&&<span className="rounded-full bg-emerald-600 px-2 text-xs text-white">{chat.unreadCount}</span>}</div>
+      <div className="my-1 flex items-center gap-2"><span className={`rounded px-1.5 py-0.5 text-[10px] ${chat.origin==='order'?'bg-indigo-50 text-indigo-700':'bg-emerald-100 text-emerald-800'}`}>{chat.origin==='order'?`Commande site · ${chat.orderNumber || '#'+chat.orderId}`:`WhatsApp direct${chat.orderNumber ? ' · '+chat.orderNumber : ''}`}</span>{chat.confirmationError&&<span className="text-[10px] font-semibold text-red-700">Échec de confirmation</span>}{chat.unreadCount>0&&<span className="rounded-full bg-emerald-600 px-2 text-xs text-white">{chat.unreadCount}</span>}</div>
       <p dir="auto" className="truncate text-xs text-zinc-500">{chat.preview}</p><p className="mt-1 text-[10px] text-zinc-400">+{chat.id}</p>
      </button>)}
      {chats.data&&chats.data.chats.length===chats.data.limit&&<p className="p-3 text-xs text-zinc-500">Les 300 discussions les plus récentes sont affichées. Recherchez un nom ou numéro pour retrouver les autres.</p>}
@@ -67,7 +68,8 @@ export default function MetaWhatsappInbox(){
    <section className={`${phone?'flex':'hidden md:flex'} min-h-0 min-w-0 flex-col bg-[#f0f2ef]`}>
     {!phone?<div className="m-auto p-8 text-center text-zinc-400"><MessageCircle className="mx-auto mb-3 h-12 w-12"/>Sélectionnez une discussion pour lire et répondre.</div>:<>
      <header className="flex items-center gap-3 border-b bg-white p-4"><button type="button" aria-label="Retour aux messages" onClick={()=>setPhone(null)} className="md:hidden"><ArrowLeft className="h-5 w-5"/></button><div className="min-w-0 flex-1"><p className="truncate font-bold">{current?.name || '+'+phone}</p><p className="text-xs text-zinc-500">+{phone}{current?.orderId?` · ${current.orderSource || 'Commande'} · ${current.orderNumber || '#'+current.orderId}`:' · WhatsApp direct'}</p></div></header>
-     {current?.manualPaused&&<p className="bg-amber-50 px-4 py-2 text-xs text-amber-800">Prise en charge manuelle : les réponses automatiques sont en pause pendant 10 minutes après votre dernier envoi.</p>}
+     {current?.confirmationError&&<p role="status" className="bg-red-50 px-4 py-2 text-sm text-red-700">{current.confirmationError}</p>}
+     {current?.manualPaused&&<p className="bg-amber-50 px-4 py-2 text-xs text-amber-800">Les réponses automatiques sont en pause après votre intervention.</p>}
      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
       {(cursor?!!cursor.before:history.data?.hasMore)&&<button type="button" onClick={loadOlder} disabled={loadingOlder} className="mx-auto block rounded-lg bg-white px-3 py-2 text-xs">{loadingOlder?'Chargement…':'Messages précédents'}</button>}
       {oldError&&<p role="alert" className="text-sm text-red-600">{oldError}</p>}{history.isLoading&&<Loader2 className="mx-auto animate-spin"/>}{history.isError&&<p role="alert" className="text-sm text-red-600">{history.error.message}</p>}
