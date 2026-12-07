@@ -33,7 +33,7 @@ LEFT JOIN meta_whatsapp_threads t ON t.store_id=$1 AND t.phone=r.phone
 LEFT JOIN LATERAL (SELECT sender_name FROM meta_whatsapp_inbox WHERE store_id=$1 AND phone=r.phone AND sender_name IS NOT NULL ORDER BY created_at DESC,message_id DESC LIMIT 1) contact ON true
 LEFT JOIN LATERAL (
  SELECT body FROM (
-  SELECT body,created_at,'i:'||message_id AS key FROM meta_whatsapp_inbox WHERE store_id=$1 AND phone=r.phone
+  SELECT CASE WHEN starts_with(body,'delivery_review_confirm:') THEN 'تأكيد الطلب' ELSE body END AS body,created_at,'i:'||message_id AS key FROM meta_whatsapp_inbox WHERE store_id=$1 AND phone=r.phone
   UNION ALL SELECT coalesce(body,'['||kind||']'),created_at,'o:'||id FROM meta_whatsapp_messages WHERE store_id=$1 AND phone=r.phone
  ) all_messages ORDER BY created_at DESC,key DESC LIMIT 1
 ) preview ON true
@@ -52,7 +52,7 @@ export const META_INBOX_MESSAGES_SQL=`WITH meta_whatsapp_inbox AS (SELECT * FROM
 meta_whatsapp_messages AS (SELECT * FROM public.meta_whatsapp_messages WHERE phone_number_id=$5)
 SELECT *,at::text AS "cursorAt" FROM (
  SELECT 'in:'||message_id AS id,created_at AS at,false AS outgoing,
- CASE WHEN media_mime LIKE 'audio/%' THEN 'audio' ELSE kind END AS type,body AS text,
+ CASE WHEN media_mime LIKE 'audio/%' THEN 'audio' ELSE kind END AS type,CASE WHEN starts_with(body,'delivery_review_confirm:') THEN 'تأكيد الطلب' ELSE body END AS text,
  media_id,sender_name AS "senderName",'received' AS status,NULL::int AS "errorCode",'customer' AS role
  FROM meta_whatsapp_inbox WHERE store_id=$1 AND phone=$2
  UNION ALL

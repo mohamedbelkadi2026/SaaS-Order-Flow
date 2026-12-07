@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { aiConversations, orders, orderItems, products, productVariants, stockMovements } from '@shared/schema';
-import { explicitConfirmation, mediaRequest } from './ai-order-guards';
+import { deliveryReviewAcknowledgment, deliveryReviewButtonId, explicitConfirmation, mediaRequest } from './ai-order-guards';
 
 const normalize = (value: string) => value.normalize('NFKD').replace(/[\u0300-\u036f\u064b-\u065f\u0640]/g, '').replace(/[٠-٩]/g, c => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).toLowerCase().replace(new RegExp('[^\\p{L}\\p{N}:.,=]+','gu'), ' ').trim();
 const quantityWords: Record<string, number> = {جوج:2,زوج:2,اثنين:2,ثلاثة:3,ثلاث:3,تلاتة:3,واحد:1,وحدة:1,jooj:2,jouj:2,joj:2,deux:2,trois:3,une:1,un:1};
@@ -69,7 +70,7 @@ export function requestedCity(message: string, current: string | null, cities: s
 
 type Change = { city?: string; quantity?: number; unitPrice?: number; offerTotal?: number };
 type Delivery = {name:string|null;phone:string|null;city:string|null;address:string|null};
-type DeliveryReview = {fields:Delivery;snapshot:string;prompt:string;createdAt:number};
+type DeliveryReview = {fields:Delivery;snapshot:string;prompt:string;createdAt:number;buttonId?:string};
 type State = { orderId?: number; pending?: {patch: Change; snapshot: string; prompt: string; createdAt: number}; deliveryReview?:DeliveryReview; unitPrice?: number; unitProductKey?: string; addressCheck?: boolean };
 const snapshot = (order: any, items: any[], product: any) => JSON.stringify({name:order.customerName,phone:order.customerPhone,city:order.customerCity,address:order.customerAddress,total:order.totalPrice,status:order.status,items:items.map(i=>[i.id,i.productId,i.sku,i.variantInfo,i.quantity,i.price]),product:product && [product.id,product.description,product.descriptionDarija,product.whatsappDescription,product.sellingPrice,product.whatsappPrice]});
 
@@ -113,8 +114,9 @@ const no = (message: string) => new RegExp('^(?:لا|non|no|لا شكرا|خلي
 /** Handles commerce changes before the conversational model or confirmation shortcuts.
  * All values come from the current message/catalog, never model-generated fields.
  * Returns only after committing a pending proposal or a customer-approved mutation. */
-export async function handleOrderChange(database: any, storeId: number, conversationId: number, message: string, cities: string[], lastQuestion='', resolveCity?: (city:string)=>Promise<Record<string,unknown>|null>): Promise<{reply: string; changed?: boolean; attention?: boolean;resumeConfirmation?:boolean} | null> {
+export async function handleOrderChange(database: any, storeId: number, conversationId: number, message: string, cities: string[], lastQuestion='', resolveCity?: (city:string)=>Promise<Record<string,unknown>|null>): Promise<{reply: string; changed?: boolean; attention?: boolean;resumeConfirmation?:boolean;confirmButtonId?:string;ignore?:boolean} | null> {
   if (mediaRequest(message)) return null;
+  const reviewButton = deliveryReviewButtonId(message);
   return database.transaction(async (tx: any) => {
     const [conv]=await tx.select().from(aiConversations).where(and(eq(aiConversations.id,conversationId),eq(aiConversations.storeId,storeId))).for('update');
     if (!conv?.orderId || conv.isManual===1) return null;
@@ -124,6 +126,10 @@ export async function handleOrderChange(database: any, storeId: number, conversa
     let product: any=null;
     if(items.length && items[0].productId) [product]=await tx.select().from(products).where(and(eq(products.id,items[0].productId),eq(products.storeId,storeId),sql`${products.archivedAt} IS NULL`));
     const state: State=(conv.orderChangeState?.orderId===order.id ? conv.orderChangeState : {}) as State;
+    const activeReview = state.deliveryReview;
+    if (reviewButton && (!editable(order) || activeReview?.buttonId!==message)) return {reply:'',ignore:true};
+    const reviewConsent = reviewButton || explicitConfirmation(message) ||
+      (!!activeReview && lastQuestion===activeReview.prompt && deliveryReviewAcknowledgment(message));
     const productKey=JSON.stringify([product?.id,items[0]?.sku,items[0]?.variantInfo]);
     const review=async(reply:string)=>{await tx.update(aiConversations).set({needsAttention:1,orderChangeState:{...state,orderId:order.id,pending:undefined,deliveryReview:undefined}}).where(eq(aiConversations.id,conv.id));return {reply,attention:true};};
     const collecting=!!state.deliveryReview || !!state.addressCheck || (order.source==='whatsapp' && !order.customerCity);
@@ -132,13 +138,13 @@ export async function handleOrderChange(database: any, storeId: number, conversa
     const details=deliveryDetails(message,collecting);
     // A pending delivery draft must not swallow product/support questions.
     // Resume it when a real detail, a city or explicit approval is supplied.
-    if(state.deliveryReview && !city && quantity===null && !Object.keys(details).length && !explicitConfirmation(message) && !no(message))return null;
+    if(state.deliveryReview && !city && quantity===null && !Object.keys(details).length && !reviewConsent && !no(message))return null;
     const naturalCity=!!city && (!order.customerCity || /(?:انا|أنا|توصل|livr)/i.test(normalize(message)));
     if(quantity===null && !state.pending && (state.deliveryReview || naturalCity || state.addressCheck || Object.keys(details).length>0)){
       if(!editable(order))return review('هاد الطلب خرج من مرحلة التعديل. غادي يراجع الفريق المعلومات مع شركة التوصيل.');
       let existing=state.deliveryReview;
       const expired=existing && Date.now()-existing.createdAt>30*60*1000;
-      if(existing && (existing.snapshot!==snapshot(order,items,product) || (expired && explicitConfirmation(message)))){
+      if(existing && (existing.snapshot!==snapshot(order,items,product) || (expired && reviewConsent))){
         await tx.update(aiConversations).set({orderChangeState:{...state,deliveryReview:undefined},needsAttention:1}).where(eq(aiConversations.id,conv.id));
         return {reply:'معلومات الطلب تبدلات أو فات وقت المراجعة. خاصنا نراجعو المعلومات من جديد مع الفريق قبل التأكيد.',attention:true};
       }
@@ -160,7 +166,7 @@ export async function handleOrderChange(database: any, storeId: number, conversa
       if(cityValues)fields.city=String(cityValues.customerCity);
       const prompt=deliveryPrompt(fields,order,items);
       const complete=!!(fields.name && fields.phone && fields.city && fields.address);
-      if(existing && complete && explicitConfirmation(message) && lastQuestion===existing.prompt && Object.keys(details).length===0 && !city){
+      if(existing && complete && reviewConsent && (reviewButton || lastQuestion===existing.prompt) && Object.keys(details).length===0 && !city){
         const departure=await tx.select({id:stockMovements.id}).from(stockMovements).where(and(eq(stockMovements.storeId,storeId),eq(stockMovements.orderId,order.id),sql`${stockMovements.type} IN ('shipped','delivered')`)).limit(1);
         if(departure.length)return review('الطلب خرج للتوصيل. غادي يراجع الفريق التعديل مع شركة التوصيل.');
         const values:any={customerName:fields.name,customerPhone:fields.phone,customerCity:fields.city,customerAddress:fields.address,status:'nouveau',updatedAt:new Date()};
@@ -171,8 +177,14 @@ export async function handleOrderChange(database: any, storeId: number, conversa
         await tx.execute(sql`INSERT INTO ai_order_change_audit(store_id,order_id,conversation_id,before_state,after_state) VALUES (${storeId},${order.id},${conv.id},${JSON.stringify({name:order.customerName,phone:order.customerPhone,city:order.customerCity,address:order.customerAddress,status:order.status})}::jsonb,${JSON.stringify(values)}::jsonb)`);
         return {reply:'',changed:true,resumeConfirmation:true};
       }
-      await tx.update(aiConversations).set({orderChangeState:{...state,orderId:order.id,deliveryReview:{fields,snapshot:snapshot(order,items,product),prompt,createdAt:existing?.createdAt ?? Date.now()}}}).where(eq(aiConversations.id,conv.id));
-      return {reply:prompt};
+      const sameReview = existing?.prompt===prompt && !expired;
+      const buttonId = complete && prompt.length <= 1024
+        ? (sameReview && existing?.buttonId ? existing.buttonId : `delivery_review_confirm:${randomUUID()}`)
+        : undefined;
+      await tx.update(aiConversations).set({orderChangeState:{...state,orderId:order.id,deliveryReview:{
+        fields,snapshot:snapshot(order,items,product),prompt,createdAt:sameReview ? existing!.createdAt : Date.now(),buttonId,
+      }}}).where(eq(aiConversations.id,conv.id));
+      return {reply:prompt,confirmButtonId:buttonId};
     }
     const offers=quantityOffers(description(product));
     const askOffers=/(?:^| )(?:العروض|عرض|عروض|offres?|offers?)(?: |$)/i.test(normalize(message)) && quantity===null && !mediaRequest(message);
