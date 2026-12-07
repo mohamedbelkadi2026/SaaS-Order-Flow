@@ -133,7 +133,7 @@ test('Cloud API isolation, 24-hour window, acknowledgement, failures, upload own
  assert.equal((await service.getMetaConnection(91)).token_cipher,'encrypted:token-91');assert.equal(await service.getMetaConnection(93),null);
  await assert.rejects(()=>service.saveMetaConnection(92,'999991','111111','token-91'));
  const parameters=['Store','Test','212612345678','City','Address','Product','1','199'];
- const pending={};assert.equal(await service.sendMetaOrderTemplate(92,'0612345678',parameters,pending),false);assert.match(pending.error,/approuvé/);
+ const pending={};assert.equal(await service.sendMetaOrderTemplate(91,'0612345678',parameters,pending,1),false);assert.match(pending.error,/approuvé/);
  templateApproved=true;
  assert.equal(await service.sendMetaOrderTemplate(92,'0612345678',parameters),false); // approval alone is not consent
  await pool.query("INSERT INTO meta_whatsapp_consents(store_id,phone,source,phone_number_id) VALUES(92,'212612345678','owner_test_consent','222222')");
@@ -145,14 +145,15 @@ test('Cloud API isolation, 24-hour window, acknowledgement, failures, upload own
  assert.equal(checkout.webhookWhatsAppConsent({[key]:'yes',meta_data:[{key,value:'no'}]},'0612345678'),null);
  const consent=checkout.webhookWhatsAppConsent({meta_data:[{key,value:'yes'}]},'0612345678');
  assert.equal(consent.phone,'212612345678');
- await pool.query('UPDATE orders SET whatsapp_confirmation_consent=$1 WHERE id=1',[JSON.stringify(consent)]);
  assert.equal(await service.sendMetaOrderTemplate(91,'0612345678',parameters,{},1),true);
  assert.equal(requests.at(-1).endpoint,'111111/messages');
  assert.equal(await service.sendMetaOrderTemplate(91,'0612345678',parameters),false);
- assert.equal(await service.sendMetaOrderTemplate(92,'0612345678',parameters,{},1),true); // its pre-existing consent still applies
+ assert.equal(await service.sendMetaOrderTemplate(92,'0612345678',parameters,{},1),false);
  assert.equal(await service.sendMetaOrderTemplate(92,'0612345680',parameters,{},1),false);
  await pool.query("UPDATE orders SET customer_phone='0612345680' WHERE id=1");
  assert.equal(await service.sendMetaOrderTemplate(91,'0612345678',parameters,{},1),false);
+ assert.equal(await service.sendMetaOrderTemplate(91,'0612345680',[...parameters.slice(0,2),'212612345680',...parameters.slice(3)],{},1),true);
+ await pool.query("UPDATE orders SET status='confirme' WHERE id=1");
  assert.equal(await service.sendMetaOrderTemplate(91,'0612345680',parameters,{},1),false);
  const outcome={};assert.equal(await service.sendMetaMessage(91,'0612345678',{type:'text',text:{body:'hello'}},outcome),false);assert.match(outcome.error,/24 h/);
  await pool.query("INSERT INTO meta_whatsapp_windows(store_id,phone,last_customer_message_at,phone_number_id) VALUES(91,'212612345678',now(),'111111')");

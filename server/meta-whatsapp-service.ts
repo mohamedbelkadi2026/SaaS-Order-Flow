@@ -154,13 +154,16 @@ export async function sendMetaMessage(storeId:number,phone:string,payload:Record
   if (!outcome.manual && !metaAiAllowed(connection)) { outcome.error='IA désactivée pour ce numéro WhatsApp.'; return false; }
   if(!outcome.manual && await metaInboxPaused(storeId,recipient)){outcome.error='Réponse automatique en pause pendant la prise en charge manuelle.';return false;}
   if (payload.type==='template') {
-   const checkoutConsent = confirmationOrderId !== undefined && (await pool.query(
-    `SELECT 1 FROM orders WHERE id=$1 AND store_id=$2 AND status='nouveau'
-      AND whatsapp_confirmation_consent->>'phone'=$3
-      AND regexp_replace(customer_phone, '[^0-9]', '', 'g') IN ($3, CASE WHEN $3 ~ '^212[0-9]{9}$' THEN '0' || substring($3 from 4) END)`,
-    [confirmationOrderId, storeId, recipient],
-   )).rowCount;
-   if (!checkoutConsent && !(await pool.query('SELECT 1 FROM meta_whatsapp_consents WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3',[storeId,recipient,connection.phone_number_id])).rowCount) {
+   if (confirmationOrderId !== undefined) {
+    const order = await pool.query(
+     `SELECT 1 FROM orders WHERE id=$1 AND store_id=$2 AND status='nouveau'
+       AND regexp_replace(customer_phone, '[^0-9]', '', 'g') IN ($3, CASE WHEN $3 ~ '^212[0-9]{9}$' THEN '0' || substring($3 from 4) END)`,
+     [confirmationOrderId, storeId, recipient],
+    );
+    if (!order.rowCount) {
+     outcome.error='La commande doit être nouvelle et correspondre au destinataire WhatsApp.';return false;
+    }
+   } else if (!(await pool.query('SELECT 1 FROM meta_whatsapp_consents WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3',[storeId,recipient,connection.phone_number_id])).rowCount) {
     outcome.error='Enregistrez l’accord du destinataire avant le premier message WhatsApp.';return false;
    }
   }
