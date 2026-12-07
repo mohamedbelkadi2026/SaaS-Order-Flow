@@ -1,3 +1,4 @@
+import { getLivcashCities, livcashCityOptions } from './integrations/livcash-cities';
 import { checkoutWhatsAppConsent, webhookWhatsAppConsent } from "./whatsapp-checkout-consent";
 import { withMetaSender } from './meta-sender-context';
 import { shippingAccountMatches } from "./services/carriers/account-scope";
@@ -4977,6 +4978,16 @@ export async function registerRoutes(
       const acct = await storage.getCarrierAccount(accountId);
       if (!acct || acct.storeId !== storeId) return res.status(404).json({ message: "Compte introuvable" });
 
+      if (acct.carrierName.toLowerCase() === "livcash") {
+        try {
+          const cities = livcashCityOptions(await getLivcashCities(true));
+          await storage.upsertCarrierCities(storeId, "livcash", accountId, cities);
+          return res.json({ success: true, count: cities.length });
+        } catch {
+          return res.status(502).json({ message: "Impossible d’actualiser les villes depuis Livcash." });
+        }
+      }
+
       const sanitize = (s: string) => s.replace(/[\r\n\t\x00-\x1F\x7F]/g, "").trim();
       const apiKey = sanitize(acct.apiKey);
       if (!apiKey) return res.status(400).json({ message: "Token API manquant sur ce compte" });
@@ -4985,7 +4996,6 @@ export async function registerRoutes(
       const rawBase = (acct.apiUrl || "").replace(/\/orders\s*$/i, "").replace(/\/+$/, "");
       const carrierKey = (acct.carrierName || "").toLowerCase();
 
-      if (carrierKey === 'livcash') return res.status(422).json({message:'Livcash utilise les noms des villes. Importez votre liste de villes depuis le bouton Importer villes.'});
       let citiesUrl: string;
       if (carrierKey === "ameex") {
         citiesUrl = "https://api.ameex.app/customer/Delivery/Cities/Action/Type/Get";
@@ -18306,6 +18316,11 @@ function ensureHeaders(sheet) {
     .from(waselexCities)
     .orderBy(waselexCities.name);
 
+  const getLivcashCityOptions = async (storeId: number) => {
+    const saved = await storage.getCarrierCities(storeId, "livcash");
+    return saved.length ? saved : livcashCityOptions(await getLivcashCities());
+  };
+
   /**
    * GET /api/carriers/cities?provider=digylog
    * Returns the city list for the given carrier (or all active shipping carriers).
@@ -18318,6 +18333,11 @@ function ensureHeaders(sheet) {
       const provider = requestedProvider && ["waselex", "waselexma"].includes(requestedProvider.replace(/[\s._-]+/g, ""))
         ? "waselex"
         : requestedProvider;
+
+      if (provider === "livcash") {
+        const cities = await getLivcashCityOptions(storeId);
+        return res.json({ provider, cities, isCarrierSpecific: true, source: "livcash", count: cities.length });
+      }
 
       if (provider === "waselex") {
         const waselexReference = await getWaselexCityReference();
@@ -18399,6 +18419,10 @@ function ensureHeaders(sheet) {
         const defaultAcct = activeAccounts.find(a => a.isActive === 1 && a.isDefault === 1)
           || activeAccounts.find(a => a.isActive === 1);
         if (defaultAcct) {
+          if (defaultAcct.carrierName.toLowerCase() === "livcash") {
+            const cities = await getLivcashCityOptions(storeId);
+            return res.json({ provider: defaultAcct.carrierName, cities, isCarrierSpecific: true, source: "livcash", count: cities.length });
+          }
           const dbCities = await storage.getCarrierCities(storeId, defaultAcct.carrierName);
           if (dbCities.length > 0) {
             return res.json({
@@ -18509,6 +18533,15 @@ function ensureHeaders(sheet) {
 
         const result = await Promise.all(
           filtered.map(async (acct) => {
+            if (acct.carrierName.toLowerCase() === "livcash") {
+              const cities = await getLivcashCityOptions(storeId);
+              return {
+                id: acct.id, provider: acct.carrierName, magasinId: acct.magasinId ?? null,
+                isActive: acct.isActive, cities, logo: CARRIER_LOGOS_SERVER.livcash,
+                deliveryFee: acct.deliveryFee || 0, deliveryFeeDH: ((acct.deliveryFee || 0) / 100).toFixed(2),
+                source: "livcash", cityCount: cities.length,
+              };
+            }
             if (["waselex", "waselexma"].includes(acct.carrierName.toLowerCase().replace(/[\s._-]+/g, ""))) {
               const waselexReference = await getWaselexCityReference();
               return {
@@ -18630,13 +18663,14 @@ function ensureHeaders(sheet) {
 
       const waselexReference = await getWaselexCityReference();
       const waselexCityNames = waselexReference.map((city) => city.name);
-      const result = integrations.map(i => {
+      const result = await Promise.all(integrations.map(async i => {
         const creds = JSON.parse(i.credentials || "{}");
         const storedList: string[] | undefined = creds.cityList;
         const isWaselex = ["waselex", "waselexma"].includes(
           i.provider.toLowerCase().replace(/[\s._-]+/g, "")
         );
-        const cities = isWaselex
+        const isLivcash = i.provider.toLowerCase() === "livcash";
+        const cities = isLivcash ? await getLivcashCityOptions(storeId) : isWaselex
           ? waselexCityNames
           : Array.isArray(storedList) && storedList.length > 0
           ? storedList
@@ -18651,10 +18685,10 @@ function ensureHeaders(sheet) {
             citiesDetailed: waselexReference.map((city) => ({ name: city.name, cityId: city.externalId })),
           } : {}),
           logo,
-          source: isWaselex ? "waselex_referential" : Array.isArray(storedList) && storedList.length > 0 ? "stored" : "default",
+          source: isLivcash ? "livcash" : isWaselex ? "waselex_referential" : Array.isArray(storedList) && storedList.length > 0 ? "stored" : "default",
           cityCount: cities.length,
         };
-      });
+      }));
 
       res.json(result);
     } catch (err: any) {

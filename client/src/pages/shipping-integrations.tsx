@@ -2654,9 +2654,13 @@ function CredentialsModal({ providerId, providerName, onClose, onAddNew }: Crede
   });
 
   const syncCitiesMutation = useMutation({
-    mutationFn: (id: number) => apiRequest("POST", `/api/carrier-accounts/${id}/sync-cities`, {}),
+    mutationFn: async (id: number) => {
+      const response = await apiRequest("POST", `/api/carrier-accounts/${id}/sync-cities`, {});
+      return providerId === "livcash" ? response.json() : response;
+    },
     onSuccess: (data: any) => {
       qc.invalidateQueries({ queryKey: ["/api/carriers/cities"] });
+      if (providerId === "livcash") qc.invalidateQueries({ queryKey: ["/api/carriers/cities/all"] });
       toast({
         title: "✅ Villes synchronisées",
         description: `${data?.count ?? "?"} villes importées depuis ${providerName}.`,
@@ -3038,7 +3042,6 @@ function CredentialsModal({ providerId, providerName, onClose, onAddNew }: Crede
                         </Button>
                       </>
                     )}
-                    {providerId !== "livcash" && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -3053,7 +3056,6 @@ function CredentialsModal({ providerId, providerName, onClose, onAddNew }: Crede
                         : <RefreshCw className="w-3.5 h-3.5 mr-1" />}
                       Synchroniser les villes
                     </Button>
-                    )}
                     {providerId === "livcash" && (
                       <Button size="sm" variant="outline" disabled={syncingProvider === "livcash"} onClick={() => syncCarrier("livcash")}><RefreshCw className="w-3.5 h-3.5 mr-1" />Synchroniser les statuts</Button>
                     )}
@@ -3303,7 +3305,7 @@ function CredentialsModal({ providerId, providerName, onClose, onAddNew }: Crede
               Importer villes (JSON) — {providerName}
             </DialogTitle>
             <DialogDescription>
-              {providerId === "livcash" ? 'Collez les noms exacts des villes Livcash : ["Casablanca", "Agadir"].' : "Collez un tableau JSON de villes avec leurs identifiants numériques."}
+              {providerId === "livcash" ? 'Collez le JSON officiel Livcash ou une liste de noms de villes.' : "Collez un tableau JSON de villes avec leurs identifiants numériques."}
               {providerId !== "livcash" && <>Format accepté : <code className="bg-muted px-1 rounded text-xs">[{"{"}"cityId": "1", "cityName": "Casablanca"{"}"}]</code></>}
             </DialogDescription>
           </DialogHeader>
