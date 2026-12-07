@@ -168,7 +168,12 @@ test('worker retries only the historical local block, once, under the original s
       await t.pg.query('INSERT INTO ai_logs(store_id,order_id,meta_phone_number_id,message) VALUES (91,$1,$2,$3)',[order.id,sender,message]);
       return order;
     };
-    const target = await seed({source:'woocommerce'},oldError);
+    const target = await t.add({source:'woocommerce'});
+    await t.db.insert(aiConversations).values([
+      {storeId:91,orderId:target.id,customerPhone:target.customerPhone,status:'closed',metaPhoneNumberId:'111111'},
+      {storeId:91,orderId:target.id,customerPhone:target.customerPhone,status:'send_failed',metaPhoneNumberId:'111111'},
+    ]);
+    await t.pg.query("INSERT INTO ai_logs(store_id,order_id,meta_phone_number_id,message) VALUES (91,$1,'111111',$2)",[target.id,oldError]);
     await seed({source:'woocommerce'},'Message possibly accepted');
     await seed({source:'woocommerce',status:'confirmed'},oldError);
     await seed({source:'woocommerce'},oldError,'222222');
