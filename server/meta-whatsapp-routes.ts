@@ -1,3 +1,4 @@
+import { registerWhatsAppOrderPreview } from "./whatsapp-order-preview";
 import {followupSettings,prepareDeliveryFollowupTemplates,runDeliveryFollowups} from './ai-delivery-followup';
 import {registerMetaNumberRoutes} from './meta-number-routes';
 import {currentMetaSender,withMetaSender} from './meta-sender-context';
@@ -46,6 +47,7 @@ const safe=(fn:(req:any,res:any)=>Promise<any>)=>async(req:any,res:any)=>{
 };
 let workerStarted=false,workerBusy=false;
 export function registerMetaWhatsappRoutes(app:Express){
+ registerWhatsAppOrderPreview(app);
  registerMetaNumberRoutes(app,sameOrigin);
  registerMetaInboxRoutes(app,sameOrigin);
  registerAiDashboardRoutes(app);

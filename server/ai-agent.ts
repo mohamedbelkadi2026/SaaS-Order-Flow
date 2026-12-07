@@ -15,6 +15,7 @@ import { aiSourceMatches, aiProductsMatch } from "@shared/ai-order-scope";
 import OpenAI from "openai";
 import { storage } from "./storage";
 import { broadcastToStore } from "./sse";
+import { getOrderShopName, orderProductPreviewUrl } from "./whatsapp-order-preview";
 import { getMetaConnection, metaWindowOpen, sendMetaOrderTemplate, queueMetaContent } from "./meta-whatsapp-service";
 import { sendWhatsAppMessage, sendWhatsAppImage, sendWhatsAppFile, sendWhatsAppButtons } from "./whatsapp-service";
 import { db } from "./db";
@@ -784,8 +785,9 @@ async function getOrderContext(orderId: number): Promise<OrderContext> {
   }
 }
 
-async function getStoreName(storeId: number): Promise<string> {
+async function getStoreName(storeId: number, orderId?: number | null): Promise<string> {
   try {
+    if (orderId) return (await getOrderShopName(storeId, orderId)) ?? "المتجر";
     const [store] = await db.select({ name: stores.name }).from(stores).where(eq(stores.id, storeId));
     return store?.name || "المتجر";
   } catch {
@@ -1169,7 +1171,7 @@ async function triggerAIForNewOrderInner(
     console.log(`[AI]: Initializing conversation context for order #${orderId}`);
     const [ctx, storeName] = await Promise.all([
       getOrderContext(orderId),
-      getStoreName(storeId),
+      getStoreName(storeId, orderId),
     ]);
 
     const productLabel = [ctx.productName, ctx.productVariant].filter(v => v && v !== 'Default Title' && v !== 'null').join(' — ');
@@ -1197,9 +1199,18 @@ async function triggerAIForNewOrderInner(
     const textOutcome: { error?: string; uncertain?: boolean } = {};
     const meta = await getMetaConnection(storeId);
     const needsTemplate = !!meta && !await metaWindowOpen(storeId,customerPhone);
+    const name = productLabel || orderRow.rawProductName || "—";
+    const hasProductContent = !!(ctx.descriptionDarija || ctx.productImageUrl ||
+      ctx.productImageUrls?.length || ctx.productVideoUrls?.length || ctx.productAudioUrls?.length);
+    const productPreview = needsTemplate && ctx.productId && hasProductContent
+      ? orderProductPreviewUrl(storeId, orderId, ctx.productId) : null;
+    const description = ctx.descriptionDarija?.replace(/\s+/g, " ").trim();
+    const templateProduct = productPreview
+      ? [name.slice(0, 100), description ? description.slice(0, 105) : "", `تفاصيل المنتج: ${productPreview}`].filter(Boolean).join(" · ")
+      : name;
     const buttonsAccepted = needsTemplate ? await sendMetaOrderTemplate(storeId,customerPhone,[
       storeName,customerName || "—",customerPhone,orderRow.customerCity || "—",orderRow.customerAddress || "—",
-      productLabel || orderRow.rawProductName || "—",String(orderRow.rawQuantity || 1),((orderRow.totalPrice || 0)/100).toFixed(2),
+      templateProduct,String(orderRow.rawQuantity || 1),((orderRow.totalPrice || 0)/100).toFixed(2),
     ],buttonOutcome,orderId) : await sendWhatsAppButtons(customerPhone, firstMessage, [
       { id: "confirm", text: "تأكيد الطلب" },
       { id: "edit", text: "تعديل المعلومات" },
@@ -1317,7 +1328,7 @@ async function answerAdditionalProductQuestion(storeId:number,product:any,messag
 
 async function answerProductEnquiry(storeId:number,orderId:number,conv:AiConversation,message:string,voiceReply:boolean):Promise<string> {
   const ctx=await getOrderContext(orderId),settings=await storage.getAiSettings(storeId);
-  const prompt=buildStepPrompt(1,ctx,await getStoreName(storeId),conv,settings?.systemPrompt);
+  const prompt=buildStepPrompt(1,ctx,await getStoreName(storeId, orderId),conv,settings?.systemPrompt);
   const {client,model}=await resolveAIClient(storeId);
   const completion=await client.chat.completions.create({model,temperature:0.3,max_tokens:400,messages:[
     {role:'system',content:`${prompt}
@@ -1917,7 +1928,7 @@ export async function handleIncomingMessage(
       }
 
       let ctx = conv.orderId ? await getOrderContext(conv.orderId) : null;
-      const storeName = await getStoreName(storeId);
+      const storeName = await getStoreName(storeId, conv.orderId);
       console.log(`[AI] Searching context for ${customerPhone}... Context found: ${ctx?.productName ?? "no product"} | Price: ${ctx?.totalPrice ? (ctx.totalPrice/100).toFixed(0)+"DH" : "N/A"} | Status: ${ctx?.orderStatus ?? "N/A"}`);
 
       // Real catalog names for the LLM to match against when the customer
