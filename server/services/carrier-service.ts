@@ -1181,11 +1181,14 @@ export async function shipOrderToCarrier(
 
   if (provider.toLowerCase().replace(/[\s_-]+/g, '') === 'livcash') {
     const { LivcashClient, livcashTrackingCode } = await import('../integrations/livcash');
+    const { getLivcashCities, resolveLivcashCity } = await import('../integrations/livcash-cities');
     if (input.isStock) return {success:false,permanent:true,error:'Livcash : le mode stock entrepôt n’est pas documenté. Choisissez un colis simple.'};
     try {
+      const ville = resolveLivcashCity(input.city, await getLivcashCities());
+      if (!ville) return { success: false, permanent: true, error: 'Livcash : choisissez une ville du référentiel Livcash.' };
       const tracking = livcashTrackingCode(input.storeId,input.orderId);
       const response = await new LivcashClient(creds.apiKey || '').create({
-        ville:input.city.trim(),phone:sanitizePhone(input.phone),qty:1,
+        ville,phone:sanitizePhone(input.phone),qty:1,
         adresse:input.address.trim(),note:[`${input.productName} × ${Math.max(1,Math.trunc(input.quantity || 1))}`,input.note].filter(Boolean).join(' — '),
         price:(input.totalPrice/100).toFixed(2),name:input.customerName.trim(),tracking,
       });

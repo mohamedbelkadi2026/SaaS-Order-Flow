@@ -20,7 +20,7 @@ export async function syncLivcash(storeId?:number) {
     if(runningAccounts.has(account.id)){busy++;continue;}
     runningAccounts.add(account.id);
     try {
-      const sole=active.filter(a=>a.storeId===account.storeId).length===1;
+      const sole=accounts.filter(a=>a.storeId===account.storeId).length===1;
       const cursorResult=await db.execute(sql`SELECT last_order_id FROM livcash_sync_cursors WHERE account_id=${account.id}`);
       const cursor=Number((cursorResult as any).rows?.[0]?.last_order_id || 0);
       const selectPage=(after:number)=>db.select().from(orders).where(and(
@@ -41,7 +41,8 @@ export async function syncLivcash(storeId?:number) {
           if(!state){failed++;continue;}
           // Re-read after network IO: do not overwrite a reassigned order's status.
           const [current]=await db.select().from(orders).where(and(eq(orders.id,order.id),eq(orders.storeId,account.storeId)));
-          if(!current || current.shippingProvider!=='livcash' || current.trackNumber!==order.trackNumber || !livcashAccountMatches(current,account,sole))continue;
+          if(!current || current.shippingProvider!=='livcash' || current.trackNumber!==order.trackNumber
+            || current.status!==order.status || !livcashAccountMatches(current,account,sole))continue;
           const changedRaw=current.commentStatus!==state.raw;
           const changedStatus=!!state.status && current.status!==state.status;
           if(changedStatus)await storage.updateOrderStatus(order.id,state.status!);
