@@ -93,6 +93,7 @@ export function clearQueue(): void {
 }
 
 export interface WhatsAppSendOutcome {
+  manual?: boolean;
   error?: string;
   uncertain?: boolean;
 }

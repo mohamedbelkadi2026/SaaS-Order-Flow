@@ -94,6 +94,7 @@ export default function MetaWhatsappConnection({confirmationEnabled=false}:{conf
  const sameTestPhone=!!testPhone && testPhone.replace(/\D/g,'').replace(/^0(?=\d{9}$)/,'212')===s?.displayPhone.replace(/\D/g,'');
  const businessPhone=(s?.displayPhone || '').replace(/\D/g,'');
  const chatUrl=/^[1-9]\d{6,14}$/.test(businessPhone)?`https://wa.me/${businessPhone}?text=${encodeURIComponent('سلام')}`:null;
+ const senderAiEnabled = numberList?.numbers.find(number => number.phoneNumberId === s?.phoneNumberId)?.aiEnabled;
  const input='w-full rounded-xl border border-zinc-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400';
  return <section className="rounded-2xl border border-indigo-100 bg-white shadow-sm overflow-hidden" data-testid="meta-whatsapp-panel">
   <div className="bg-indigo-950 text-white p-6 flex items-start justify-between gap-4"><div><p className="text-xs uppercase tracking-widest text-indigo-200 mb-2">WhatsApp Business officiel</p><h3 className="text-xl font-bold text-white">Connectez WhatsApp à votre boutique</h3><p className="text-sm text-indigo-100 mt-2">Votre numéro, votre compte Meta, vos conversations.</p></div><ShieldCheck className="w-8 h-8 text-emerald-300 shrink-0"/></div>
@@ -103,7 +104,7 @@ export default function MetaWhatsappConnection({confirmationEnabled=false}:{conf
     <div className="flex items-center gap-2 text-sm font-semibold"><span className={`h-2.5 w-2.5 rounded-full ${s.connectionHealth.state==='reconnect_required'?'bg-red-500':s.active?'bg-emerald-500':'bg-zinc-300'}`}/>{s.active?(s.connectionHealth.state==='reconnect_required'?`À reconnecter · ${s.displayPhone}`:`Connecté · ${s.displayPhone}`):s.configured?'Connexion désactivée':'Aucun numéro officiel connecté'}</div>
     {s.active&&<div className={`rounded-xl border p-4 text-sm space-y-2 ${needsReconnect?'bg-amber-50 border-amber-200 text-amber-950':'bg-emerald-50 border-emerald-100 text-emerald-900'}`} role="status">
      <p className="font-semibold">{needsReconnect?'Votre compte doit être reconnecté.':'Votre numéro WhatsApp est connecté.'}</p>
-     <p>{needsReconnect?'Renouvelez l’autorisation avec Meta pour reprendre les envois.':templateReady?(confirmationEnabled?'La Confirmation IA est activée pour les nouvelles commandes.':'Le message de confirmation est prêt. Activez la Confirmation IA ci-dessous pour les nouvelles commandes.'):'TajerGrow prépare votre message de confirmation. Votre numéro reste connecté pendant cette étape.'}</p>
+     <p>{needsReconnect?'Renouvelez l’autorisation avec Meta pour reprendre les envois.':senderAiEnabled===false?'Ce numéro est en mode manuel. Autorisez l’IA ci-dessus pour activer les réponses automatiques.':templateReady?(confirmationEnabled?'La Confirmation IA est activée pour les nouvelles commandes.':'Le message de confirmation est prêt. Activez la Confirmation IA ci-dessous pour les nouvelles commandes.'):'TajerGrow prépare votre message de confirmation. Votre numéro reste connecté pendant cette étape.'}</p>
     </div>}
     {s.active&&!needsReconnect&&chatUrl&&<div className="rounded-xl border border-indigo-100 bg-indigo-50 p-4 space-y-3" data-testid="meta-open-reply-window">
      <h4 className="text-sm font-semibold text-indigo-950">Tester les réponses sans attendre le modèle</h4>
@@ -121,7 +122,7 @@ export default function MetaWhatsappConnection({confirmationEnabled=false}:{conf
      {[
       {title:'1. Connecter WhatsApp',done:!!s.active&&!needsReconnect,text:s.active&&!needsReconnect?'Numéro connecté':'Autorisez la connexion avec Meta'},
       {title:'2. Préparer le message',done:templateReady,text:s.active?(templateLabels[s.template?.status]||'Vérification en cours'):'Préparé automatiquement après connexion'},
-      {title:'3. Confirmer les commandes',done:templateReady&&confirmationEnabled,text:templateReady?(confirmationEnabled?'Confirmation IA activée':'Activez la Confirmation IA ci-dessous'):'Disponible après validation du message'},
+      {title:'3. Confirmer les commandes',done:templateReady&&confirmationEnabled&&senderAiEnabled===true,text:senderAiEnabled===false?'Mode manuel sur ce numéro':templateReady?(confirmationEnabled?'Confirmation IA activée':'Activez la Confirmation IA ci-dessous'):'Disponible après validation du message'},
      ].map(step=><div key={step.title} className={`rounded-xl border p-3 ${step.done?'border-emerald-100 bg-emerald-50':'border-zinc-200 bg-zinc-50'}`}><p className="text-xs font-semibold flex gap-2 items-center">{step.done&&<CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600"/>}{step.title}</p><p className="text-xs text-zinc-600 mt-2">{step.text}</p></div>)}
     </div>
     {s.active&&!needsReconnect&&<div className="rounded-xl border border-zinc-200 p-4 space-y-3" data-testid="meta-template-setup">

@@ -117,3 +117,8 @@ export function metaConnectionHealth(connection:any, now=Date.now()) {
   :connection.token_valid===true?'verified':'unknown';
  return {state,checkedAt:expiry(connection.token_checked_at),expiresAt,dataAccessExpiresAt};
 }
+
+/** An unset preference follows the default sender. Every other number is manual until enabled. */
+export function metaAiAllowed(connection: { active?: boolean; ai_enabled?: boolean | null; is_default?: boolean } | null | undefined): boolean {
+  return connection?.active === true && (connection.ai_enabled ?? connection.is_default === true);
+}

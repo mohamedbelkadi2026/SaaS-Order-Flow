@@ -6,16 +6,18 @@ import {stripTypeScriptTypes} from 'node:module';
 import vm from 'node:vm';
 const source=await readFile(new URL('../server/meta-voice-reply.ts',import.meta.url),'utf8');
 const clean=stripTypeScriptTypes(source.replace(/^import .*;\n/gm,''),{mode:'transform'}).replace(/^export /gm,'');
+const core=await readFile(new URL('../server/meta-whatsapp-core.ts',import.meta.url),'utf8');
+const metaAiAllowed=vm.runInNewContext(stripTypeScriptTypes(core.slice(core.indexOf('export function metaAiAllowed')).replace('export ',''),{mode:'transform'})+';metaAiAllowed');
 async function fixture(){
  const wav=Buffer.alloc(64);wav.write('RIFF');wav.write('WAVE',8);
  const ogg=Buffer.alloc(64);ogg.write('OggS');ogg.write('OpusHead',28);
- const settings={enabled:1,openrouterApiKey:'own-store-key'},connection={store_id:37,active:true,voice_replies:true,phone_number_id:'111111',token_cipher:'own-meta'};
+ const settings={enabled:1,openrouterApiKey:'own-store-key'},connection={store_id:37,active:true,is_default:true,voice_replies:true,phone_number_id:'111111',token_cipher:'own-meta'};
  const calls=[],sent=[],deleted=[],logs=[];let manual=false,window=true,httpStatus=200,badAudio=false,sendAccepted=true,providerHook=()=>{};
- const context={Buffer,Response,AbortSignal,FormData,Blob,URL,Date,
+ const context={metaAiAllowed,Buffer,Response,AbortSignal,FormData,Blob,URL,Date,
   storage:{getAiSettings:async store=>{assert.equal(store,37);return settings;},createAiLog:async log=>logs.push(log)},
   pool:{query:async(sql,args)=>{assert.equal(args[0],37);assert.equal(args[1],'212632595440');return {rows:[{is_manual:manual?1:0}]};}},
   decrypt:v=>{assert.equal(v,'own-meta');return 'own-meta-token';},metaPhone:p=>p.replace(/\D/g,''),
-  getMetaConnection:async store=>{assert.equal(store,37);return connection;},metaWindowOpen:async()=>window,
+  getMetaConnection:async store=>{assert.equal(store,37);return connection;},metaInboxPaused:async()=>false,metaWindowOpen:async()=>window,
   sendMetaMessage:async(store,phone,payload,outcome)=>{sent.push({store,phone,payload});if(!sendAccepted)outcome.uncertain=true;return sendAccepted;},
   metaGraph:async(token,endpoint,options)=>{assert.equal(token,'own-meta-token');assert.equal(endpoint,'111111/media');assert.equal(options.form.get('file').type,'audio/ogg');calls.push({upload:true});return {id:'999999'};},
   fetch:async(url,options)=>{calls.push({url,options});providerHook();return new Response(badAudio?'not audio':wav,{status:httpStatus});},
@@ -28,7 +30,7 @@ async function fixture(){
 test('generated replies use the own key, convert WAV to mono Opus, upload and send a native voice note once',async()=>{
  const f=await fixture();assert.equal(await f.api.sendMetaVoiceReply(37,'+212632595440','مرحبا، التوصيل لكازا.'),true);
  const request=f.calls.find(c=>c.url);assert.equal(request.url,'https://openrouter.ai/api/v1/audio/speech');assert.equal(request.options.headers.Authorization,'Bearer own-store-key');
- const payload=JSON.parse(request.options.body);assert.equal(payload.model,'google/gemini-2.5-flash-tts');assert.equal(payload.response_format,'wav');assert.equal(payload.voice,'Kore');assert.equal(payload.input,'مرحبا، التوصيل لكازا.');
+ const payload=JSON.parse(request.options.body);assert.equal(payload.model,'google/gemini-2.5-flash-tts');assert.equal(payload.response_format,'wav');assert.equal(payload.voice,'Aoede');assert.equal(payload.input,'مرحبا، التوصيل لكازا.');assert.match(payload.instructions,/ar-MA/);
  assert.equal(f.sent.length,1);assert.equal(f.sent[0].store,37);assert.equal(f.sent[0].payload.audio.voice,true);assert.equal(f.sent[0].payload.audio.id,'999999');assert.equal(f.deleted.length,1);
 });
 test('disabled mode, manual takeover, closed service window, missing key and disabled AI do not call TTS',async()=>{
@@ -85,9 +87,11 @@ test('voice delivery uses audio alone and falls back to text only after a defini
 });
 
 test('a guard stopping audio also suppresses text fallback after takeover, disconnect or window closure',async()=>{
- for(const mode of ['manual','window','ai','offDuringTts','disconnectDuringTts']){
+ for(const mode of ['manual','window','ai','numberOff','numberOffDuringTts','offDuringTts','disconnectDuringTts']){
   const f=await fixture(),outcome={};
   if(mode==='manual')f.setManual(true);if(mode==='window')f.setWindow(false);if(mode==='ai')f.settings.enabled=0;
+  if(mode==='numberOff')f.connection.ai_enabled=false;
+  if(mode==='numberOffDuringTts')f.setHook(()=>{f.connection.ai_enabled=false;});
   if(mode==='offDuringTts')f.setHook(()=>{f.connection.voice_replies=false;});
   if(mode==='disconnectDuringTts')f.setHook(()=>{f.connection.active=false;});
   assert.equal(await f.api.sendMetaVoiceReply(37,'212632595440','مرحبا',outcome),false);

@@ -4,7 +4,7 @@ import {requireAuth} from './auth';
 import {pool} from './db';
 import {decrypt} from './crypto';
 import {broadcastToStore} from './sse';
-import {metaGraph,metaPhone} from './meta-whatsapp-core';
+import {metaAiAllowed,metaGraph,metaPhone} from './meta-whatsapp-core';
 import {getMetaConnection,metaWindowOpen,sendMetaMessage,type MetaConnection,type MetaOutcome} from './meta-whatsapp-service';
 import {metaAudioUrl,limitedAudioBytes} from './meta-incoming-audio';
 
@@ -67,8 +67,23 @@ export async function recordMetaInboxMessage(c:MetaConnection,message:any,body:s
  const result=await pool.query(`INSERT INTO meta_whatsapp_inbox(message_id,store_id,phone,body,media_id,media_mime,kind,sender_name,state,referral_text,phone_number_id)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(message_id) DO NOTHING RETURNING message_id`,
  [message.id,c.store_id,phone,text.slice(0,10000),mediaId,String(media?.mime_type || audio?.mime || '').slice(0,120)||null,kind,
- typeof sender==='string'?sender.slice(0,120):null,body || audio?'pending':'done',referral,c.phone_number_id]);
+ typeof sender==='string'?sender.slice(0,120):null,metaAiAllowed(c) && (body || audio) ? 'pending' : 'done',referral,c.phone_number_id]);
  if(result.rowCount)broadcastToStore(c.store_id,'whatsapp_inbox',{phone});
+}
+
+/** A signed Business App echo is a manual takeover of that exact chat. */
+export async function recordMetaManualEcho(c:MetaConnection,echo:any) {
+ if (!echo || typeof echo.to !== 'string' || echo.type === 'message_edit' || echo.type === 'message_revoke') return;
+ const at = Number(echo.timestamp)*1000;
+ if (!Number.isFinite(at) || at < Date.now()-86_400_000 || at > Date.now()+60_000) return;
+ let phone: string;
+ try { phone = metaPhone(echo.to); } catch { return; }
+ await pool.query(`INSERT INTO meta_whatsapp_threads(store_id,phone,manual_until,phone_number_id)
+   VALUES($1,$2,$3::timestamptz+interval '24 hours',$4)
+   ON CONFLICT(store_id,phone_number_id,phone)
+   DO UPDATE SET manual_until=greatest(meta_whatsapp_threads.manual_until,excluded.manual_until)`,
+ [c.store_id,phone,new Date(Math.min(at,Date.now())),c.phone_number_id]);
+ broadcastToStore(c.store_id,'whatsapp_inbox',{phone});
 }
 
 export function registerMetaInboxRoutes(app:Express,sameOrigin:any) {
@@ -112,8 +127,8 @@ export function registerMetaInboxRoutes(app:Express,sameOrigin:any) {
   if(!await metaWindowOpen(req.user.storeId,phone))return res.status(409).json({message:'La fenêtre de réponse de 24 h est fermée. Attendez un nouveau message du client ou utilisez un modèle approuvé.'});
   // Durable pause applies even without an AI conversation and survives restarts.
   await pool.query(`INSERT INTO meta_whatsapp_threads(store_id,phone,manual_until,phone_number_id) VALUES($1,$2,now()+interval '10 minutes',$3)
-   ON CONFLICT(store_id,phone_number_id,phone) DO UPDATE SET manual_until=excluded.manual_until`,[req.user.storeId,phone,currentMetaSender(req.user.storeId) || '']);
-  const outcome:MetaOutcome={requestKey};
+   ON CONFLICT(store_id,phone_number_id,phone) DO UPDATE SET manual_until=greatest(meta_whatsapp_threads.manual_until,excluded.manual_until)`,[req.user.storeId,phone,currentMetaSender(req.user.storeId) || '']);
+  const outcome:MetaOutcome={requestKey,manual:true};
   const sent=await sendMetaMessage(req.user.storeId,phone,{type:'text',text:{body:message.trim()}},outcome);
   broadcastToStore(req.user.storeId,'whatsapp_inbox',{phone});
   if(!sent)return res.status(outcome.uncertain?409:502).json({message:outcome.error || 'Message non envoyé.',uncertain:!!outcome.uncertain});

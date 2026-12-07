@@ -17,10 +17,16 @@ export async function runAiConfirmationBatch() {
       sql`(trim(coalesce(${aiSettings.openrouterApiKey}, '')) <> '' OR trim(coalesce(${aiSettings.openaiApiKey}, '')) <> '')`,
     ));
   for (const setting of settings) {
+    const metaSender = sql`coalesce(
+      (SELECT phone_number_id FROM meta_whatsapp_magasin_senders WHERE store_id=${orders.storeId} AND magasin_id=${orders.magasinId}),
+      (SELECT phone_number_id FROM meta_whatsapp_connections WHERE store_id=${orders.storeId} AND is_default=true))`;
     const candidates = await db.select({ id: orders.id, customerPhone: orders.customerPhone,
       customerName: orders.customerName }).from(orders).where(and(
       eq(orders.storeId, setting.storeId), eq(orders.status, "nouveau"),
       sql`coalesce(${orders.customerPhone}, '') <> ''`,
+      sql`(${metaSender} IS NULL OR EXISTS (SELECT 1 FROM meta_whatsapp_connections c
+        WHERE c.store_id=${orders.storeId} AND c.phone_number_id=${metaSender}
+        AND c.active=true AND coalesce(c.ai_enabled,c.is_default)=true))`,
       setting.scopeMode === "whatsapp_only" ? sql`lower(trim(coalesce(${orders.source}, ''))) = 'whatsapp'` :
         setting.scopeMode === "non_whatsapp" ? sql`lower(trim(coalesce(${orders.source}, ''))) <> 'whatsapp'` : undefined,
       setting.enabledProductIds?.length ? sql`EXISTS (
@@ -31,9 +37,7 @@ export async function runAiConfirmationBatch() {
         AND ${aiConversations.orderId} = ${orders.id})`,
       sql`NOT EXISTS (SELECT 1 FROM ${aiConversations} WHERE ${aiConversations.storeId} = ${orders.storeId}
         AND ${aiConversations.status} = 'active'
-        AND ${aiConversations.metaPhoneNumberId} IS NOT DISTINCT FROM coalesce(
-          (SELECT phone_number_id FROM meta_whatsapp_magasin_senders WHERE store_id=${orders.storeId} AND magasin_id=${orders.magasinId}),
-          (SELECT phone_number_id FROM meta_whatsapp_connections WHERE store_id=${orders.storeId} AND is_default=true))
+        AND ${aiConversations.metaPhoneNumberId} IS NOT DISTINCT FROM ${metaSender}
         AND (coalesce(${aiConversations.isNewLead}, 0) = 1 OR EXISTS (
           SELECT 1 FROM orders busy_order WHERE busy_order.id = ${aiConversations.orderId}
             AND busy_order.store_id = ${aiConversations.storeId} AND busy_order.status = 'nouveau'

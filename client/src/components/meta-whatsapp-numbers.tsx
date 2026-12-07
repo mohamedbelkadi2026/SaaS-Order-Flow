@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {useToast} from '@/hooks/use-toast';
-export type MetaNumbers={numbers:{phoneNumberId:string;displayPhone:string;active:boolean;isDefault:boolean}[];mappings:{magasin_id:number;phone_number_id:string}[];magasins:{id:number;name:string}[]};
+export type MetaNumbers={numbers:{phoneNumberId:string;displayPhone:string;active:boolean;isDefault:boolean;aiEnabled:boolean}[];mappings:{magasin_id:number;phone_number_id:string}[];magasins:{id:number;name:string}[]};
 export function useMetaNumbers(){return useQuery<MetaNumbers>({queryKey:['/api/automation/meta/numbers'],queryFn:async()=>{const r=await fetch('/api/automation/meta/numbers',{credentials:'include',cache:'no-store'});if(!r.ok)throw Error('Numéros indisponibles.');return r.json();},refetchInterval:15000});}
 export default function MetaWhatsappNumbers({selected,onSelect,onAdd}:{selected:string;onSelect:(id:string)=>void;onAdd:()=>void}){
  const {data}=useMetaNumbers(),qc=useQueryClient(),{toast}=useToast();const [busy,setBusy]=useState(false);
@@ -10,6 +10,10 @@ export default function MetaWhatsappNumbers({selected,onSelect,onAdd}:{selected:
  return <div className="space-y-4 rounded-xl border bg-zinc-50 p-4"><div className="flex flex-wrap items-center justify-between gap-3"><h4 className="font-semibold">Mes numéros WhatsApp</h4><button type="button" disabled={busy} onClick={onAdd} className="rounded-lg bg-indigo-700 px-3 py-2 text-sm text-white">+ Ajouter un numéro</button></div>
  {data.numbers.length>0&&<><label className="block text-sm">Numéro à gérer<select aria-label="Numéro WhatsApp à gérer" value={effective} onChange={e=>onSelect(e.target.value)} className="mt-1 w-full rounded-lg border bg-white p-2">{data.numbers.map(n=><option key={n.phoneNumberId} value={n.phoneNumberId}>{n.displayPhone||n.phoneNumberId}{n.isDefault?' · Par défaut':''}{!n.active?' · Déconnecté':''}</option>)}</select></label>
  {current?.active&&!current.isDefault&&<button type="button" disabled={busy} onClick={()=>void change('default',{phoneNumberId:effective})} className="text-sm font-medium text-indigo-700">Utiliser par défaut pour les nouvelles commandes</button>}
+ {current?.active&&<div className="rounded-lg border border-zinc-200 p-3">
+ <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={current.aiEnabled} disabled={busy} onChange={e=>void change('ai',{phoneNumberId:effective,enabled:e.target.checked})}/>Autoriser l’IA sur ce numéro</label>
+ <p className="mt-1 text-xs text-zinc-500">Les autres numéros restent en mode manuel jusqu’à leur autorisation. Les messages continuent d’arriver dans la boîte de réception.</p>
+ </div>}
  <details><summary className="cursor-pointer text-sm font-medium">Numéro de confirmation par magasin</summary><p className="my-2 text-xs text-zinc-500">Les nouvelles commandes utilisent ce choix. Les conversations déjà commencées gardent leur numéro.</p><div className="space-y-3">{data.magasins.map(m=><label key={m.id} className="block text-sm">{m.name}<select aria-label={'Numéro WhatsApp pour '+m.name} disabled={busy} value={data.mappings.find(x=>x.magasin_id===m.id)?.phone_number_id||''} onChange={e=>void change('magasin',{magasinId:m.id,phoneNumberId:e.target.value||null})} className="mt-1 w-full rounded-lg border bg-white p-2"><option value="">Numéro par défaut du compte</option>{data.numbers.map(n=><option key={n.phoneNumberId} value={n.phoneNumberId} disabled={!n.active}>{n.displayPhone||n.phoneNumberId}{!n.active?' · Déconnecté':''}</option>)}</select></label>)}</div></details></>}
  <p className="text-xs text-zinc-500">Chaque numéro conserve ses messages, ses autorisations et ses réponses IA. Ajouter un numéro conserve les connexions existantes.</p></div>;
 }
