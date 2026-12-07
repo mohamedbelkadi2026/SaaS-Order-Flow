@@ -1,4 +1,4 @@
-import {currentMetaSender} from '../server/meta-sender-context.ts';
+import {currentMetaSender,withMetaSender} from '../server/meta-sender-context.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -22,7 +22,7 @@ const whatsappAutoSettings = pgTable('whatsapp_auto_settings', {
   storeId: integer('store_id').primaryKey(), aiConfirmation: boolean('ai_confirmation'),
   recoveryMessages: boolean('recovery_messages'), marketingAuto: boolean('marketing_auto'),
 });
-const aiConversations = pgTable('ai_conversations', { metaPhoneNumberId:text('meta_phone_number_id'), id: serial('id').primaryKey(), storeId: integer('store_id'), orderId: integer('order_id'), customerPhone: text('customer_phone'), customerName: text('customer_name'), status: text('status'), isNewLead: integer('is_new_lead'), isManual: integer('is_manual'), conversationStep: integer('conversation_step') });
+const aiConversations = pgTable('ai_conversations', { metaPhoneNumberId:text('meta_phone_number_id'), id: serial('id').primaryKey(), storeId: integer('store_id'), orderId: integer('order_id'), customerPhone: text('customer_phone'), customerName: text('customer_name'), status: text('status'), lastMessage: text('last_message'), isNewLead: integer('is_new_lead'), isManual: integer('is_manual'), conversationStep: integer('conversation_step') });
 const source = await read('server/ai-agent.ts');
 const triggerSource = source.slice(source.indexOf('async function reserveAiOutreach('), source.indexOf('/* ═════════', source.indexOf('export async function triggerAIForNewOrder(')));
 const jobSource = (await read('server/ai-confirmation-job.ts')).split('\n').filter(l => !l.startsWith('import ')).join('\n');
@@ -33,7 +33,8 @@ async function setup() {
     CREATE TABLE order_items(id serial PRIMARY KEY,order_id int,product_id int);
     CREATE TABLE meta_whatsapp_connections(store_id int,active boolean,is_default boolean,phone_number_id text,ai_enabled boolean);CREATE TABLE meta_whatsapp_magasin_senders(store_id int,magasin_id int,phone_number_id text);
  CREATE TABLE ai_settings(store_id int PRIMARY KEY,scope_mode text,enabled int,enabled_product_ids jsonb,system_prompt text,green_api_instance_id text,green_api_api_token text,openrouter_api_key text,openai_api_key text);
-    CREATE TABLE ai_conversations(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text,status text,is_new_lead int DEFAULT 0,is_manual int,conversation_step int,meta_phone_number_id text);`);
+    CREATE TABLE ai_conversations(id serial PRIMARY KEY,store_id int,order_id int,customer_phone text,customer_name text,status text,is_new_lead int DEFAULT 0,is_manual int,conversation_step int,meta_phone_number_id text,last_message text);
+    CREATE TABLE ai_logs(id serial PRIMARY KEY,store_id int,order_id int,meta_phone_number_id text,message text);`);
   await pg.exec('CREATE TABLE stores(id int PRIMARY KEY); INSERT INTO stores VALUES (91), (92)');
   await pg.exec(await read('migrations/2026_12_06_whatsapp_auto_settings.sql'));
   await pg.exec(await read('migrations/2026_10_28_ai_confirmation_candidates.sql'));
@@ -44,7 +45,7 @@ async function setup() {
     { db, eq, aiSettings, whatsappAutoSettings });
   const storage = {
     getAiSettings: async storeId => (await db.select().from(aiSettings).where(eq(aiSettings.storeId, storeId)))[0],
-    createAiLog: async v => logs.push(v), updateAiConversationLastMessage: async () => {},
+    createAiLog: async v => logs.push(v), updateAiConversationLastMessage: async (id,lastMessage) => db.update(aiConversations).set({lastMessage}).where(eq(aiConversations.id,id)),
     getPhoneOrderCount: async () => 1,
   };
   // PGlite serializes transactions but has no advisory-lock extension. Keep
@@ -145,6 +146,47 @@ test('worker starts existing and incoming Nouveaux automatically, bounded to fiv
     await t.batch();assert.equal(t.sent.length,7);
     await t.add({source:'whatsapp'});await t.batch();assert.equal(t.sent.length,8);
     await t.setting({enabled:0});await t.add({source:'whatsapp'});await t.batch();assert.equal(t.sent.length,8);
+  } finally { await t.pg.close(); }
+});
+
+test('worker retries only the historical local block, once, under the original sender', async () => {
+  const t = await setup();
+  try {
+    await t.setting({});
+    t.storage.updateAiConversationStatus = async (id,status) => t.db.update(aiConversations).set({status}).where(eq(aiConversations.id,id));
+    t.ctx.getMetaConnection = async () => ({phone_number_id:'111111'});
+    t.ctx.metaWindowOpen = async () => false;
+    t.ctx.sendMetaOrderTemplate = async (store,phone,parameters,_outcome,orderId) => {
+      t.sent.push({store,phone,parameters,orderId});
+      return true;
+    };
+    t.ctx.sendWhatsAppMessage = async () => { throw new Error('A closed window must use the approved order template'); };
+    const oldError = 'Enregistrez l’accord du destinataire avant le premier message WhatsApp.';
+    const seed = async (data,message,sender='111111') => {
+      const order = await t.add(data);
+      await t.db.insert(aiConversations).values({storeId:91,orderId:order.id,customerPhone:order.customerPhone,status:'send_failed',metaPhoneNumberId:sender});
+      await t.pg.query('INSERT INTO ai_logs(store_id,order_id,meta_phone_number_id,message) VALUES (91,$1,$2,$3)',[order.id,sender,message]);
+      return order;
+    };
+    const target = await seed({source:'woocommerce'},oldError);
+    await seed({source:'woocommerce'},'Message possibly accepted');
+    await seed({source:'woocommerce',status:'confirmed'},oldError);
+    await seed({source:'woocommerce'},oldError,'222222');
+    await t.autoSettings.saveWaAutoSettings(91,{aiConfirmation:false});
+    await withMetaSender(91,'111111',()=>t.batch());
+    assert.equal(t.sent.length,0);
+    await t.autoSettings.saveWaAutoSettings(91,{aiConfirmation:true});
+    await withMetaSender(91,'111111',()=>Promise.all([t.batch(),t.batch()]));
+    assert.deepEqual(t.sent.map(x=>[x.store,x.phone,x.parameters[5],x.orderId]),[[91,target.customerPhone,'Test',target.id]]);
+    await withMetaSender(91,'111111',()=>t.batch());
+    assert.equal(t.sent.length,1);
+    const preflight = await seed({source:'woocommerce'},oldError);
+    let attempts=0;
+    t.ctx.sendMetaOrderTemplate=async()=>{attempts++;return false;};
+    await withMetaSender(91,'111111',()=>t.batch());
+    await withMetaSender(91,'111111',()=>t.batch());
+    assert.equal(attempts,1);
+    assert.equal((await t.db.select().from(aiConversations).where(eq(aiConversations.orderId,preflight.id)))[0].status,'send_failed');
   } finally { await t.pg.close(); }
 });
 

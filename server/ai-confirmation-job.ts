@@ -17,10 +17,23 @@ export async function runAiConfirmationBatch() {
     ));
   for (const setting of settings) {
     const metaSender = sql`coalesce(
+      (SELECT meta_phone_number_id FROM ai_conversations WHERE store_id=${orders.storeId}
+        AND order_id=${orders.id} AND meta_phone_number_id IS NOT NULL ORDER BY id DESC LIMIT 1),
       (SELECT phone_number_id FROM meta_whatsapp_magasin_senders WHERE store_id=${orders.storeId} AND magasin_id=${orders.magasinId}),
       (SELECT phone_number_id FROM meta_whatsapp_connections WHERE store_id=${orders.storeId} AND is_default=true))`;
+    // The old local consent check stopped before creating a Meta send attempt.
+    // A later failure must go through the normal manual retry flow.
+    const legacyBlock = sql<boolean>`EXISTS (
+      SELECT 1 FROM ai_conversations old WHERE old.store_id=${orders.storeId} AND old.order_id=${orders.id}
+        AND old.meta_phone_number_id=${metaSender} AND old.status='send_failed' AND old.last_message IS NULL
+        AND regexp_replace(old.customer_phone, '[^0-9]', '', 'g') =
+            regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g')
+        AND (SELECT l.message FROM ai_logs l WHERE l.store_id=old.store_id AND l.order_id=old.order_id
+          AND l.meta_phone_number_id=old.meta_phone_number_id ORDER BY l.id DESC LIMIT 1)
+          ='Enregistrez l’accord du destinataire avant le premier message WhatsApp.'
+    )`;
     const candidates = await db.select({ id: orders.id, customerPhone: orders.customerPhone,
-      customerName: orders.customerName }).from(orders).where(and(
+      customerName: orders.customerName, legacyBlock }).from(orders).where(and(
       eq(orders.storeId, setting.storeId), eq(orders.status, "nouveau"),
       sql`coalesce(${orders.customerPhone}, '') <> ''`,
       sql`EXISTS (SELECT 1 FROM meta_whatsapp_connections c
@@ -32,8 +45,8 @@ export async function runAiConfirmationBatch() {
         SELECT 1 FROM ${orderItems} WHERE ${orderItems.orderId} = ${orders.id}
           AND ${orderItems.productId} IN (${sql.join(setting.enabledProductIds.map(id => sql`${id}`), sql`, `)})
       )` : undefined,
-      sql`NOT EXISTS (SELECT 1 FROM ${aiConversations} WHERE ${aiConversations.storeId} = ${orders.storeId}
-        AND ${aiConversations.orderId} = ${orders.id})`,
+      sql`(${legacyBlock} OR NOT EXISTS (SELECT 1 FROM ${aiConversations}
+        WHERE ${aiConversations.storeId} = ${orders.storeId} AND ${aiConversations.orderId} = ${orders.id}))`,
       sql`NOT EXISTS (SELECT 1 FROM ${aiConversations} WHERE ${aiConversations.storeId} = ${orders.storeId}
         AND ${aiConversations.status} = 'active'
         AND ${aiConversations.metaPhoneNumberId} IS NOT DISTINCT FROM ${metaSender}
@@ -45,7 +58,7 @@ export async function runAiConfirmationBatch() {
           regexp_replace(regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g'), '^0', '212'))`,
     )).orderBy(asc(orders.id)).limit(5);
     for (const order of candidates) {
-      await triggerAIForNewOrder(setting.storeId, order.id, order.customerPhone, order.customerName);
+      await triggerAIForNewOrder(setting.storeId, order.id, order.customerPhone, order.customerName, undefined, order.legacyBlock ? "legacy-consent" : false);
     }
   }
 }
