@@ -1076,7 +1076,7 @@ ${JSON_OUTPUT_RULE}`;
 /* ════════════════════════════════════════════════════════════════
    TRIGGER — Fire-and-forget on new order creation
 ════════════════════════════════════════════════════════════════ */
-async function reserveAiOutreach(storeId: number, orderId: number, customerPhone: string, customerName: string, retry = false) {
+async function reserveAiOutreach(storeId: number, orderId: number, customerPhone: string, customerName: string, retry: boolean | "legacy-consent" = false) {
   return db.transaction(async tx => {
     const senderId = currentMetaSender(storeId) ?? null;
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`ai-order:${storeId}:${orderId}`}))`);
@@ -1085,14 +1085,11 @@ async function reserveAiOutreach(storeId: number, orderId: number, customerPhone
     const [live] = await tx.select({ status: orders.status }).from(orders)
       .where(and(eq(orders.id, orderId), eq(orders.storeId, storeId)));
     if (live?.status !== "nouveau") return null;
-    const [handled] = await tx.select({ id: aiConversations.id, status: aiConversations.status, senderId: aiConversations.metaPhoneNumberId }).from(aiConversations)
+    const [handled] = await tx.select({ id: aiConversations.id, status: aiConversations.status, senderId: aiConversations.metaPhoneNumberId, lastMessage: aiConversations.lastMessage }).from(aiConversations)
       .where(and(eq(aiConversations.storeId, storeId), eq(aiConversations.orderId, orderId))).limit(1);
-    if (handled) {
-      if (handled.senderId !== senderId) return null;
-      if (handled.status !== "send_failed" && !retry) return null;
-      const [restarted] = await tx.update(aiConversations).set({ status: "active" }).where(eq(aiConversations.id, handled.id)).returning();
-      return restarted;
-    }
+    if (handled && (!retry || handled.senderId !== senderId || handled.status !== "send_failed" ||
+        (retry === "legacy-consent" && handled.lastMessage !== null))) return null;
+    if (!handled && retry === "legacy-consent") return null;
     const [busy] = await tx.select({ id: aiConversations.id }).from(aiConversations).where(and(
       eq(aiConversations.storeId, storeId), eq(aiConversations.status, "active"),
       sql`${aiConversations.metaPhoneNumberId} IS NOT DISTINCT FROM ${senderId}`,
@@ -1105,6 +1102,10 @@ async function reserveAiOutreach(storeId: number, orderId: number, customerPhone
       sql`regexp_replace(regexp_replace(${aiConversations.customerPhone}, '[^0-9]', '', 'g'), '^0', '212') = ${phoneKey}`,
     )).limit(1);
     if (busy) return null; // Keep the ongoing conversation; retry this order later.
+    if (handled) {
+      const [restarted] = await tx.update(aiConversations).set({ status: "active" }).where(eq(aiConversations.id, handled.id)).returning();
+      return restarted;
+    }
     const [created] = await tx.insert(aiConversations).values({
       storeId, orderId, customerPhone, customerName: customerName || null, metaPhoneNumberId: senderId,
       status: "active", isManual: 0, conversationStep: 1,
@@ -1119,7 +1120,7 @@ export async function triggerAIForNewOrder(
   customerPhone: string,
   customerName: string,
   productId?: number | null,
-  retry = false,
+  retry: boolean | "legacy-consent" = false,
 ): Promise<void> {
   return withOrderMetaSender(storeId, orderId, () => triggerAIForNewOrderInner(storeId, orderId, customerPhone, customerName, productId, retry));
 }
@@ -1130,9 +1131,9 @@ async function triggerAIForNewOrderInner(
   customerPhone: string,
   customerName: string,
   productId?: number | null,
-  retry = false,
+  retry: boolean | "legacy-consent" = false,
 ): Promise<void> {
-  if (!retry && !(await getWaAutoSettings(storeId)).aiConfirmation) return;
+  if (retry !== true && !(await getWaAutoSettings(storeId)).aiConfirmation) return;
   console.log(`[WEBHOOK]: New order received for ${customerName} | Order #${orderId} | Store: ${storeId}`);
 
   if (!(await storeCanAutoConfirm(storeId))) {
