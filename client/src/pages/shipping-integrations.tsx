@@ -2660,7 +2660,16 @@ function CredentialsModal({ providerId, providerName, onClose, onAddNew }: Crede
     },
     onSuccess: (data: any) => {
       qc.invalidateQueries({ queryKey: ["/api/carriers/cities"] });
-      if (providerId === "livcash") qc.invalidateQueries({ queryKey: ["/api/carriers/cities/all"] });
+      if (providerId === "livcash") {
+        qc.invalidateQueries({ queryKey: ["/api/carriers/cities/all"] });
+        if (data?.source && data.source !== "live") {
+          toast({
+            title: "Liste Livcash disponible",
+            description: `${data.count} villes disponibles depuis la liste enregistrée. La source Livcash n’a pas répondu.`,
+          });
+          return;
+        }
+      }
       toast({
         title: "✅ Villes synchronisées",
         description: `${data?.count ?? "?"} villes importées depuis ${providerName}.`,

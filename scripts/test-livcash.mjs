@@ -13,7 +13,7 @@ const {LivcashClient,readLivcashTracking,mapLivcashStatus,livcashTrackingCode}=a
 const aliases=vm.runInNewContext(stripTypeScriptTypes(await read('server/services/city-aliases.ts'),{mode:'transform'}).replace(/^export /gm,'')+';({normalizeCityKey,resolveCityAlias})');
 const baselineCities=JSON.parse(await read('server/integrations/livcash-city-list.json'));
 const reference=vm.runInNewContext(stripTypeScriptTypes(await read('server/integrations/livcash-cities.ts'),{mode:'transform'})
- .replace(/^import .*;\n/gm,'').replace(/^export /gm,'')+';({getLivcashCities,resolveLivcashCity,livcashCityOptions,parseLivcashCityNames})',
+ .replace(/^import .*;\n/gm,'').replace(/^export /gm,'')+';({getLivcashCities,refreshLivcashCities,resolveLivcashCity,livcashCityOptions,parseLivcashCityNames})',
  {baselineCities,...aliases,fetch:(...args)=>globalThis.fetch(...args),AbortSignal});
 const {resolveLivcashCity,livcashCityOptions,parseLivcashCityNames}=reference;
 const shipSource=await read('server/services/carrier-service.ts');
@@ -95,7 +95,8 @@ test('official cities are fetched without credentials, normalized for selection,
  const original=globalThis.fetch,calls=[];
  try {
   globalThis.fetch=async(url,options)=>{calls.push({url,options});return Response.json([{id:'4582',city:'Agadir',sku:'-33'},{id:'4498',city:'Casablanca ',sku:'-6'}]);};
-  const names=await reference.getLivcashCities(true);
+  const {names,source}=await reference.refreshLivcashCities();
+  assert.equal(source,'live');
   assert.deepEqual(Array.from(livcashCityOptions(names)),['Agadir','Casablanca']);
   assert.equal(resolveLivcashCity('أكادير',names),'Agadir');
   assert.equal(resolveLivcashCity('casa',names),'Casablanca ');
@@ -104,8 +105,41 @@ test('official cities are fetched without credentials, normalized for selection,
   assert.deepEqual({...calls[0].options.headers},{Accept:'application/json'});
   assert.equal(calls[0].options.redirect,'error');
   globalThis.fetch=async()=>Response.json([{city:{invalid:true}}]);
-  await assert.rejects(()=>reference.getLivcashCities(true), /nom de ville/);
+  const fallback=await reference.refreshLivcashCities();
+  assert.equal(fallback.source,'cache');
+  assert.deepEqual(Array.from(fallback.names),['Agadir','Casablanca ']);
   assert.deepEqual(Array.from(await reference.getLivcashCities()),['Agadir','Casablanca ']);
+  assert.equal(parseLivcashCityNames(baselineCities).length,416);
+  assert.deepEqual(Array.from(parseLivcashCityNames([{city:'Aayoune charkia\t'},{city:'Aghbalou-khenifra\t'}])),['Aayoune charkia','Aghbalou-khenifra']);
+  assert.throws(()=>parseLivcashCityNames([{city:'In\tvalid'}]),/nom de ville/);
   assert.equal(resolveLivcashCity('Sale El jadida',baselineCities),'Sale El jadida');
  }finally{globalThis.fetch=original;}
+});
+
+test('manual city sync stores the fallback for new accounts and preserves existing cities on outage',async()=>{
+ const source=await read('server/routes.ts');
+ const route=source.indexOf('app.post("/api/carrier-accounts/:id/sync-cities"');
+ const start=source.indexOf('      if (acct.carrierName.toLowerCase() === "livcash")',route);
+ const end=source.indexOf('      const sanitize',start);
+ let saved=[];
+ let fallback=true;
+ const writes=[];
+ const storage={
+  getCarrierCities:async()=>saved,
+  upsertCarrierCities:async(...args)=>writes.push(args),
+ };
+ const refreshLivcashCities=async()=>({source:fallback?'snapshot':'live',names:['Agadir','Casablanca ']});
+ const sync=vm.runInNewContext('(async (storeId,accountId,acct,res)=>{'+source.slice(start,end)+'})',
+   {storage,refreshLivcashCities,livcashCityOptions});
+ const run=()=>sync(5,8,{carrierName:'livcash'},{json:d=>d,status:n=>({json:()=>n})});
+ const first=await run();
+ assert.equal(first.source,'snapshot');
+ assert.equal(first.count,2);
+ assert.deepEqual(Array.from(writes[0],value=>Array.isArray(value)?Array.from(value):value),[5,'livcash',8,['Agadir','Casablanca']]);
+ saved=['Rabat'];
+ assert.equal((await run()).source,'saved');
+ assert.equal(writes.length,1);
+ fallback=false;
+ assert.equal((await run()).source,'live');
+ assert.equal(writes.length,2);
 });
