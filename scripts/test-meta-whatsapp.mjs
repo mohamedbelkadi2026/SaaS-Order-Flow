@@ -186,7 +186,7 @@ test('Cloud API isolation, 24-hour window, acknowledgement, failures, upload own
  // Mount real route code with a disabled worker, then exercise signed ingress.
  const mounted=new Map();const app={get:(url,...handlers)=>mounted.set('GET '+url,handlers.at(-1)),post:(url,...handlers)=>mounted.set('POST '+url,handlers.at(-1))};
  const inboxApi=vm.runInNewContext(clean(await read('server/meta-whatsapp-inbox.ts'))+'\n({recordMetaInboxMessage})',{...context,...service});
- const routeContext={...context,...service,...inboxApi,registerMetaNumberRoutes(){},registerMetaInboxRoutes(){},registerAiDashboardRoutes(){},z,randomBytes,requireAuth(){},requireAdmin(){},broadcastToStore(){},setInterval:()=>({unref(){}})};
+ const routeContext={...context,...service,...inboxApi,registerMetaNumberRoutes(){},registerMetaInboxRoutes(){},registerAiDashboardRoutes(){},registerWhatsAppOrderPreview(){},z,randomBytes,requireAuth(){},requireAdmin(){},broadcastToStore(){},setInterval:()=>({unref(){}})};
  const routes=vm.runInNewContext(clean(await read('server/meta-whatsapp-routes.ts'))+'\n({registerMetaWhatsappRoutes})',routeContext);routes.registerMetaWhatsappRoutes(app);
  // A test must target a different number, without adding consent or sending.
  const selfTest=mounted.get('POST /api/automation/meta/test');let selfStatus=200,selfBody;
@@ -339,4 +339,52 @@ test('merchant setup submits once per WABA, tracks review in background and pres
   await assert.rejects(()=>service.prepareMetaOrderTemplate(91));
   assert.equal(requests.some(r=>r.endpoint.endsWith('/messages')||r.endpoint.endsWith('/register')),false,'setup neither messages customers nor registers the number');
  }finally{await pg.close();}
+});
+
+test('the order brand resolves within its tenant and the signed preview displays product media only', async () => {
+ const {createHmac,timingSafeEqual}=await import('node:crypto');
+ const pg=new PGlite();
+ try {
+  await pg.exec(`
+   CREATE TABLE stores(id int PRIMARY KEY,owner_id int,name text);
+   CREATE TABLE store_integrations(id int PRIMARY KEY,store_id int,magasin_id int,connection_name text);
+   CREATE TABLE orders(id int PRIMARY KEY,store_id int,magasin_id int,integration_id int,source text,customer_address text);
+   CREATE TABLE order_items(order_id int,product_id int);
+   CREATE TABLE products(id int PRIMARY KEY,store_id int,name text,description text,description_darija text,whatsapp_description text,
+    whatsapp_image_urls jsonb,whatsapp_image_url text,image_url text,whatsapp_video_urls jsonb,whatsapp_video_url text,whatsapp_audio_urls jsonb,whatsapp_audio_url text);
+   INSERT INTO stores VALUES (37,1,'Promomarkett'),(38,1,'souk199'),(39,2,'Foreign store');
+   INSERT INTO store_integrations VALUES (1,37,38,'WooCommerce'),(2,37,NULL,'souk199.com'),(3,39,39,'Foreign integration');
+   INSERT INTO orders VALUES (1,37,38,1,'woocommerce','PRIVATE ADDRESS'),(2,37,37,2,'woocommerce',NULL),
+    (3,37,39,3,'woocommerce',NULL),(4,37,NULL,NULL,'whatsapp',NULL);
+   INSERT INTO order_items VALUES (1,10),(1,11);
+   INSERT INTO products VALUES (10,37,'Camera','Plain',NULL,'<script>unsafe</script>',
+    '["/uploads/whatsapp/37/camera.jpg","/uploads/whatsapp/39/private.jpg"]',NULL,NULL,
+    '["https://example.com/video.mp4"]',NULL,'["/uploads/whatsapp/37/voice.mp3"]',NULL),
+    (11,39,'Foreign',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);`);
+  const api=vm.runInNewContext(clean(await read('server/whatsapp-order-preview.ts'))+
+   '\n({getOrderShopName,orderProductPreviewUrl,registerWhatsAppOrderPreview})',{
+    pool:pg,createHmac,timingSafeEqual,URL,Buffer,Date,process:{env:{SESSION_SECRET:'test-only'}},
+   });
+  assert.equal(await api.getOrderShopName(37,1),'souk199');
+  assert.equal(await api.getOrderShopName(37,2),'souk199.com');
+  assert.equal(await api.getOrderShopName(37,3),null);
+  assert.equal(await api.getOrderShopName(37,4),'Promomarkett');
+  assert.equal(await api.getOrderShopName(39,1),null);
+  let handler;
+  api.registerWhatsAppOrderPreview({get(_path,h){handler=h;}});
+  const call=async url=>{
+   let status=200,body='',headers;
+   await handler({params:{token:new URL(url).pathname.split('/').at(-1)}},
+    {set(v){headers=v;return this;},status(v){status=v;return this;},type(){return this;},send(v){body=v;return this;}});
+   return {status,body,headers};
+  };
+  const link=api.orderProductPreviewUrl(37,1,10);
+  const valid=await call(link);
+  assert.equal(valid.status,200);
+  assert.match(valid.body,/camera\.jpg/);assert.match(valid.body,/video\.mp4/);assert.match(valid.body,/voice\.mp3/);
+  assert.match(valid.body,/&lt;script&gt;unsafe/);assert.doesNotMatch(valid.body,/PRIVATE ADDRESS|private\.jpg|<script>/);
+  assert.equal(valid.headers['Cache-Control'],'private, no-store');
+  assert.equal((await call(link+'bad')).status,404);
+  assert.equal((await call(api.orderProductPreviewUrl(37,1,11))).status,404);
+ } finally {await pg.close();}
 });
