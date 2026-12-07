@@ -1,23 +1,13 @@
-import {useMetaNumbers} from '@/components/meta-whatsapp-numbers';
-import AiConfirmationDashboard from '@/components/ai-confirmation-dashboard';
 import MetaWhatsappInbox from '@/components/meta-whatsapp-inbox';
 import MetaWhatsappConnection from "@/components/meta-whatsapp-connection";
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useSubscription } from "@/hooks/use-store-data";
 import { Link } from "wouter";
-import {
-  Bot, Megaphone, Wifi, Check, X, Copy, Send, Loader2, RefreshCw, Phone,
-  MessageCircle, Zap, Users, Clock, CheckCircle2, AlertCircle, Eye, EyeOff,
-  Radio, UserCheck, UserX, Play, TrendingUp, ShoppingCart, DollarSign, Timer,
-  Lock, ChevronDown, Pause, Square, Package, Target, BarChart3, CheckSquare,
-  Upload, FileSpreadsheet, Smartphone, RotateCw, Plus, Trash2, Cpu, Download,
-  TableIcon, ArrowRight, Crown, Image, Music, Video,
-} from "lucide-react";
+import { Bot, Megaphone, Wifi, Check, X, Copy, Loader2, Phone, MessageCircle, Zap, Users, Clock, CheckCircle2, AlertCircle, Eye, EyeOff, Play, Pause, Square, Package, Target, BarChart3, Upload, FileSpreadsheet, Trash2, Download, ArrowRight, Crown, Image, Music, Video } from "lucide-react";
 import { cn } from "@/lib/utils";
-import WhatsappInbox from "@/components/whatsapp-inbox";
 import { uploadWhatsappMedia } from "@/lib/whatsapp-media";
 
 const NAVY = "#1e1b4b";
@@ -28,13 +18,14 @@ const DEFAULT_SYSTEM_PROMPT = `أنت وكيل خدمة عملاء محترف م
 والإجابة على أسئلتهم بشكل طبيعي.
 إذا أكد الزبون طلبه، أخبره أن الطلب في الطريق إليه.`;
 
-type Tab = "retargeting" | "ai" | "whatsapp" | "waProducts" | "monitoring" | "statistics" | "recovery";
+type Tab = "messages" | "retargeting" | "whatsapp" | "waProducts";
 
 /* ── Pill tabs ─────────────────────────────────────────────────── */
 function TabPill({ active, onClick, icon, label }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string }) {
   return (
     <button
       onClick={onClick}
+      aria-pressed={active}
       className={cn(
         "flex items-center justify-center gap-1.5 w-full sm:w-auto",
         "px-3 py-2 sm:px-5 sm:py-2.5 rounded-xl",
@@ -53,7 +44,7 @@ function TabPill({ active, onClick, icon, label }: { active: boolean; onClick: (
 export default function AutomationPage() {
   const { data: subscription } = useSubscription();
   const hasAutomation = (subscription as any)?.hasAutomation ?? true;
-  const [tab, setTab] = useState<Tab>("retargeting");
+  const [tab, setTab] = useState<Tab>("messages");
 
   if (subscription && !hasAutomation) {
     return (
@@ -70,8 +61,8 @@ export default function AutomationPage() {
             <ul className="space-y-2 text-sm text-gray-600">
               <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-green-500 shrink-0" />Retargeting WhatsApp en masse</li>
               <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-green-500 shrink-0" />IA Confirmation automatique (Darija)</li>
-              <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-green-500 shrink-0" />Multi-devices WhatsApp</li>
-              <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-green-500 shrink-0" />Live Monitoring en temps réel</li>
+              <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-green-500 shrink-0" />Plusieurs numéros WhatsApp officiels</li>
+              <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-green-500 shrink-0" />Messages WhatsApp en temps réel</li>
             </ul>
             <Link
               href="/billing"
@@ -103,30 +94,26 @@ export default function AutomationPage() {
           </div>
           {/* Mobile: 2×2 grid — Desktop: single horizontal row */}
           <div className="grid grid-cols-2 gap-2 mt-4 sm:flex sm:flex-row sm:flex-wrap sm:gap-2 sm:mt-5">
+            <TabPill active={tab === "messages"} onClick={() => setTab("messages")} icon={<MessageCircle className="w-4 h-4" />} label="Messages WhatsApp" />
             <TabPill active={tab === "retargeting"} onClick={() => setTab("retargeting")} icon={<Megaphone className="w-4 h-4" />} label="Retargeting" />
-            <TabPill active={tab === "ai"} onClick={() => setTab("ai")} icon={<Bot className="w-4 h-4" />} label="IA Confirmation" />
             <TabPill active={tab === "whatsapp"} onClick={() => setTab("whatsapp")} icon={<Wifi className="w-4 h-4" />} label="Connexion WhatsApp" />
             <TabPill active={tab === "waProducts"} onClick={() => setTab("waProducts")} icon={<Package className="w-4 h-4" />} label="Produits WhatsApp" />
-            <TabPill active={tab === "statistics"} onClick={() => setTab("statistics")} icon={<BarChart3 className="w-4 h-4" />} label="Dashboard IA" />
-            <TabPill active={tab === "monitoring"} onClick={() => setTab("monitoring")} icon={<Radio className="w-4 h-4" />} label="Live Monitoring" />
           </div>
         </div>
       </div>
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6">
         {tab === "retargeting" && <RetargetingTab />}
-        {tab === "ai" && <AiConfirmationTab />}
         {tab === "whatsapp" && <WhatsappTab />}
         {tab === "waProducts" && <WhatsappProductsTab />}
-        {tab === "statistics" && <AiConfirmationDashboard />}
-        {tab === "monitoring" && <LiveMonitoringTab />}
+        {tab === "messages" && <MetaWhatsappInbox onConnect={() => setTab("whatsapp")} />}
       </div>
     </div>
   );
 }
 
 /* ════════════════════════════════════════════════════════════════
-   TAB 1 — RETARGETING (Bulk WhatsApp via Baileys, anti-ban queue)
+   TAB 1 — RETARGETING
 ════════════════════════════════════════════════════════════════ */
 /* ── Template column names ──────────────────────────────────── */
 const TEMPLATE_HEADERS = ["Nom_Complet", "Telephone", "Ville", "Dernier_Produit", "Notes_Optionnelles"];
@@ -464,8 +451,6 @@ function RetargetingTab() {
   const [retargetingView, setRetargetingView] = useState<"orders" | "leads">("orders");
   const [showImportModal, setShowImportModal] = useState(false);
   const [selectedLeads, setSelectedLeads] = useState<Set<number>>(new Set());
-  const [senderDeviceId, setSenderDeviceId] = useState<number | null>(null);
-  const [rotationEnabled, setRotationEnabled] = useState(false);
 
   // Live campaign progress state
   const [activeCampaignId, setActiveCampaignId] = useState<number | null>(null);
@@ -484,14 +469,6 @@ function RetargetingTab() {
     queryFn: () => fetch("/api/automation/retargeting/leads", { credentials: "include" }).then(r => r.json()),
   });
   const leads: any[] = Array.isArray(leadsRaw) ? leadsRaw : [];
-
-  const { data: devicesRaw = [] } = useQuery<any[]>({
-    queryKey: ["/api/automation/devices"],
-    queryFn: () => fetch("/api/automation/devices", { credentials: "include" }).then(r => r.json()),
-    refetchInterval: 10000,
-  });
-  const devices: any[] = Array.isArray(devicesRaw) ? devicesRaw : [];
-  const connectedDevices = devices.filter(d => d.status === "connected");
 
   const [showLeadsDeleteModal, setShowLeadsDeleteModal] = useState(false);
   const [leadsDeleteMode, setLeadsDeleteMode] = useState<"all" | "selected" | "single">("all");
@@ -616,16 +593,12 @@ function RetargetingTab() {
           phone: c.customerPhone, name: c.customerName || "", lastProduct: c.lastProductName || "",
         }));
       }
-      const rotDevIds = rotationEnabled ? connectedDevices.map((d: any) => d.id) : [];
       const res = await fetch("/api/automation/retargeting/send", {
         method: "POST", credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: campaignName || `Campagne ${new Date().toLocaleDateString("fr-MA")}`,
           message, productLink, targetFilter: isLeadsView ? "leads" : filter, recipients,
-          senderDeviceId: rotationEnabled ? null : (senderDeviceId || null),
-          rotationEnabled,
-          rotationDeviceIds: rotDevIds,
         }),
       });
       if (!res.ok) throw new Error((await res.json()).message);
@@ -1044,54 +1017,7 @@ function RetargetingTab() {
               </p>
             </div>
 
-            {/* Anti-ban notice */}
-            <div className="rounded-xl px-3 py-2 bg-amber-50 border border-amber-200 flex items-start gap-2">
-              <Timer className="w-3.5 h-3.5 text-amber-600 mt-0.5 shrink-0" />
-              <p className="text-[11px] text-amber-700">Délai anti-ban : 8–15 secondes entre chaque message pour protéger votre compte WhatsApp.</p>
-            </div>
-
-            {/* Device selector */}
-            {devices.length > 0 && (
-              <div className="rounded-xl border border-zinc-200 p-3 space-y-2.5">
-                <p className="text-xs font-semibold text-zinc-600 flex items-center gap-1.5">
-                  <Smartphone className="w-3.5 h-3.5" style={{ color: GOLD }} /> Appareil d'envoi
-                </p>
-                <div className="flex items-center gap-2">
-                  <label className="flex items-center gap-2 cursor-pointer select-none flex-1">
-                    <div
-                      onClick={() => setRotationEnabled(v => !v)}
-                      className={cn("w-9 h-5 rounded-full transition-all relative shrink-0", rotationEnabled ? "bg-green-500" : "bg-zinc-200")}
-                    >
-                      <div className={cn("absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all", rotationEnabled ? "left-4" : "left-0.5")} />
-                    </div>
-                    <span className="text-xs text-zinc-600">
-                      {rotationEnabled ? (
-                        <span className="flex items-center gap-1 text-green-600 font-semibold"><RotateCw className="w-3 h-3" /> Rotation automatique</span>
-                      ) : "Rotation appareils"}
-                    </span>
-                  </label>
-                </div>
-                {!rotationEnabled && (
-                  <select
-                    value={senderDeviceId ?? ""}
-                    onChange={e => setSenderDeviceId(e.target.value ? Number(e.target.value) : null)}
-                    className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm focus:outline-none focus:border-amber-400"
-                    data-testid="select-sender-device"
-                  >
-                    <option value="">Session principale</option>
-                    {connectedDevices.map((d: any) => (
-                      <option key={d.id} value={d.id}>{d.label || d.name || `Appareil ${d.id}`} ({d.phone ? `+${d.phone}` : "non connecté"})</option>
-                    ))}
-                  </select>
-                )}
-                {rotationEnabled && connectedDevices.length === 0 && (
-                  <p className="text-[11px] text-amber-600">⚠️ Aucun appareil supplémentaire connecté — la session principale sera utilisée.</p>
-                )}
-                {rotationEnabled && connectedDevices.length > 0 && (
-                  <p className="text-[11px] text-green-600">✓ {connectedDevices.length} appareil(s) en rotation : {connectedDevices.map((d: any) => d.label || d.name || `Appareil ${d.id}`).join(", ")}</p>
-                )}
-              </div>
-            )}
+            <p className="text-xs text-zinc-500">Envoi depuis le numéro WhatsApp officiel par défaut, aux destinataires dont la fenêtre de réponse est ouverte.</p>
 
             {/* Launch button */}
             {(() => {
@@ -1151,27 +1077,15 @@ function RetargetingTab() {
 /* ════════════════════════════════════════════════════════════════
    TAB 2 — AI CONFIRMATION AGENT
 ════════════════════════════════════════════════════════════════ */
-function AiConfirmationTab() {
+function WhatsAppAutomationSettings() {
   const { toast } = useToast();
-  const [aiMsgMap, setAiMsgMap] = useState<Record<number, string>>({});
-  const [loadingId, setLoadingId] = useState<number | null>(null);
 
   const { data: settings, isLoading: settingsLoading } = useQuery<any>({
     queryKey: ["/api/automation/ai-settings"],
     queryFn: () => fetch("/api/automation/ai-settings", { credentials: "include" }).then(r => r.json()),
   });
 
-  const { data: nouveauOrders = [], isLoading: ordersLoading, refetch: refetchOrders } = useQuery<any[]>({
-    queryKey: ["/api/automation/nouveau-orders"],
-    queryFn: () => fetch("/api/automation/nouveau-orders", { credentials: "include" }).then(r => r.json()),
-  });
-
   const { data: products = [] } = useQuery<any[]>({ queryKey: ["/api/products"] });
-  const { data: aiLogs = [] } = useQuery<any[]>({
-    queryKey: ["/api/automation/ai-logs"],
-    queryFn: () => fetch("/api/automation/ai-logs", { credentials: "include" }).then(r => r.json()),
-  });
-
   const { data: metaVoiceSettings } = useQuery<any>({
     queryKey: ["/api/automation/meta/status"],
     queryFn: async () => { const r = await fetch("/api/automation/meta/status", { credentials: "include" }); if (!r.ok) throw new Error("Connexion WhatsApp indisponible."); return r.json(); },
@@ -1201,7 +1115,6 @@ function AiConfirmationTab() {
     if (settings && !localSettings) {
       setLocalSettings(settings);
       if (settings.aiModel) setSelectedModel(settings.aiModel);
-      if (settings.greenApiInstanceId) setGaInstanceInput(settings.greenApiInstanceId);
     }
   }, [settings]);
 
@@ -1210,17 +1123,6 @@ function AiConfirmationTab() {
   const [clearingOrKey, setClearingOrKey] = useState(false);
   const [selectedModel, setSelectedModel] = useState("anthropic/claude-3.7-sonnet");
   const [showModelDropdown, setShowModelDropdown] = useState(false);
-  const [gaInstanceInput, setGaInstanceInput] = useState("");
-  const [gaTokenInput, setGaTokenInput] = useState("");
-  const [showGaToken, setShowGaToken] = useState(false);
-  const [gaTestResult, setGaTestResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const [gaTesting, setGaTesting] = useState(false);
-  const [clearingGaCreds, setClearingGaCreds] = useState(false);
-  const [gaQrOpen, setGaQrOpen] = useState(false);
-  const [gaQrLoading, setGaQrLoading] = useState(false);
-  const [gaQrImage, setGaQrImage] = useState<string | null>(null);
-  const [gaQrError, setGaQrError] = useState<string | null>(null);
-
   const saveSettingsMutation = useMutation({
     mutationFn: async (data: any) => {
       const res = await fetch("/api/automation/ai-settings", {
@@ -1234,8 +1136,7 @@ function AiConfirmationTab() {
     onSuccess: (saved, submitted) => {
       setLocalSettings((previous: any) => ({
         ...saved,
-        ...(submitted.aiModel !== undefined && previous ? { hasWhatsAppConnection: previous.hasWhatsAppConnection } : {}),
-        ...(submitted.enabledProductIds === undefined && previous ? { enabledProductIds: previous.enabledProductIds } : {}),
+          ...(submitted.enabledProductIds === undefined && previous ? { enabledProductIds: previous.enabledProductIds } : {}),
         ...(submitted.systemPrompt === undefined && previous ? { systemPrompt: previous.systemPrompt } : {}),
       }));
       queryClient.invalidateQueries({ queryKey: ["/api/automation/ai-settings"] });
@@ -1244,36 +1145,8 @@ function AiConfirmationTab() {
     onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
   });
 
-  const generateMutation = useMutation({
-    mutationFn: async (orderId: number) => {
-      setLoadingId(orderId);
-      const res = await fetch("/api/automation/ai-generate", {
-        method: "POST", credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId }),
-      });
-      if (!res.ok) throw new Error((await res.json()).message);
-      return res.json();
-    },
-    onSuccess: (data) => {
-      setAiMsgMap(prev => ({ ...prev, [data.orderId]: data.message }));
-      setLoadingId(null);
-      queryClient.invalidateQueries({ queryKey: ["/api/automation/ai-logs"] });
-    },
-    onError: (e: any) => { setLoadingId(null); toast({ title: "Erreur IA", description: e.message, variant: "destructive" }); },
-  });
-
-  const confirmMutation = useMutation({
-    mutationFn: async (orderId: number) => {
-      const res = await fetch(`/api/automation/ai-confirm/${orderId}`, { method: "POST", credentials: "include" });
-      if (!res.ok) throw new Error((await res.json()).message);
-      return res.json();
-    },
-    onSuccess: () => { refetchOrders(); queryClient.invalidateQueries({ queryKey: ["/api/automation/ai-logs"] }); toast({ title: "Commande confirmée !" }); },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
-  });
-
   const s = localSettings ?? settings;
+  const hasWhatsAppConnection = metaVoiceSettings?.active ?? s?.hasWhatsAppConnection;
 
   const hasOrKey = s?.hasOpenRouterKey;
 
@@ -1290,608 +1163,303 @@ function AiConfirmationTab() {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5">
-        {/* Config panel */}
-        <div className="space-y-4">
 
-          {/* ── Paramètres AI — OpenRouter ───────────────── */}
-          <div className="bg-white rounded-2xl border-2 p-5 space-y-4" style={{ borderColor: hasOrKey ? "rgba(197,160,89,0.5)" : "rgba(197,160,89,0.25)" }}>
-            {/* Header */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "linear-gradient(135deg, #7c3aed, #5b21b6)" }}>
-                  <Zap className="w-5 h-5 text-white" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-zinc-800">Paramètres AI — OpenRouter</p>
-                  <p className="text-xs text-zinc-400">Clé API + modèle pour votre magasin</p>
-                </div>
-              </div>
-              {hasOrKey ? (
-                <div className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full" style={{ color: GOLD, background: "rgba(197,160,89,0.1)", border: "1px solid rgba(197,160,89,0.3)" }}>
-                  <Check className="w-3 h-3" /> Clé configurée
-                </div>
-              ) : (
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-600 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
-                  <AlertCircle className="w-3 h-3" /> Clé manquante
-                </div>
-              )}
-            </div>
-
-            {/* Warning banner when no key */}
-            {!hasOrKey && (
-              <div className="rounded-xl p-3 text-xs flex items-start gap-2" style={{ background: "rgba(239,68,68,0.05)", border: "1px solid rgba(239,68,68,0.2)" }}>
-                <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
-                <p className="text-red-600 font-medium">
-                  Configurez votre clé API OpenRouter pour activer la confirmation automatique en Darija.
-                </p>
-              </div>
-            )}
-
-            {/* OpenRouter API Key input */}
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-zinc-600 block">
-                {hasOrKey ? "Remplacer la clé OpenRouter" : "Clé API OpenRouter"}
-              </label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <input
-                    type={showOrKey ? "text" : "password"}
-                    placeholder={hasOrKey ? "sk-or-••••••••••••••••••••" : "sk-or-v1-..."}
-                    value={orKeyInput}
-                    onChange={e => setOrKeyInput(e.target.value)}
-                    className="w-full border border-zinc-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-violet-400 font-mono pr-10"
-                    data-testid="input-openrouter-api-key"
-                  />
-                  <button
-                    type="button"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600"
-                    onClick={() => setShowOrKey(!showOrKey)}
-                  >
-                    {showOrKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                <button
-                  onClick={async () => {
-                    if (!orKeyInput.trim()) {
-                      toast({ title: "Clé vide", description: "Entrez une clé OpenRouter valide", variant: "destructive" });
-                      return;
-                    }
-                    if (!orKeyInput.startsWith("sk-")) {
-                      toast({ title: "Format invalide", description: "La clé OpenRouter doit commencer par sk-", variant: "destructive" });
-                      return;
-                    }
-                    await saveSettingsMutation.mutateAsync({ ...s, openrouterApiKey: orKeyInput, aiModel: selectedModel });
-                    setOrKeyInput("");
-                  }}
-                  disabled={saveSettingsMutation.isPending || !orKeyInput.trim()}
-                  className="px-4 py-2 rounded-xl text-white text-sm font-bold transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
-                  style={{ background: "linear-gradient(135deg, #7c3aed, #5b21b6)" }}
-                  data-testid="button-save-openrouter-key"
-                >
-                  {saveSettingsMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : "Sauvegarder"}
-                </button>
-              </div>
-              <p className="text-[11px] text-zinc-400">
-                🔒 Stockée de façon sécurisée, isolée par magasin. Obtenez votre clé sur{" "}
-                <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" className="underline text-violet-500">openrouter.ai/keys</a>
-              </p>
-            </div>
-
-            {/* Model selector */}
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-zinc-600 block">Choisir le Modèle</label>
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setShowModelDropdown(!showModelDropdown)}
-                  className="w-full flex items-center justify-between border border-zinc-200 rounded-xl px-4 py-2.5 text-sm bg-white hover:border-violet-300 transition-colors"
-                  data-testid="select-ai-model"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-zinc-800">{currentModel.label}</span>
-                    <span className={cn(
-                      "text-[10px] font-bold px-2 py-0.5 rounded-full border",
-                      currentModel.premium
-                        ? "bg-amber-50 text-amber-700 border-amber-300"
-                        : "bg-violet-50 text-violet-600 border-violet-200"
-                    )}>{currentModel.badge}</span>
-                  </div>
-                  <svg className={cn("w-4 h-4 text-zinc-400 transition-transform", showModelDropdown && "rotate-180")} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
-                </button>
-                {showModelDropdown && (
-                  <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-zinc-200 rounded-xl shadow-lg z-10 overflow-hidden">
-                    {MODEL_OPTIONS.map(opt => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={async () => {
-                          await saveSettingsMutation.mutateAsync({ aiModel: opt.value });
-                          setSelectedModel(opt.value);
-                          setShowModelDropdown(false);
-                          toast({ title: `Modèle changé : ${opt.label}` });
-                        }}
-                        className={cn("w-full flex items-center justify-between px-4 py-3 text-sm hover:bg-violet-50 transition-colors text-left", selectedModel === opt.value && "bg-violet-50")}
-                        data-testid={`model-option-${opt.value}`}
-                      >
-                        <div className="flex items-center gap-2">
-                          {selectedModel === opt.value && <Check className={cn("w-3.5 h-3.5", opt.premium ? "text-amber-500" : "text-violet-600")} />}
-                          {selectedModel !== opt.value && <span className="w-3.5 h-3.5" />}
-                          <span className={cn("font-medium", selectedModel === opt.value ? (opt.premium ? "text-amber-700" : "text-violet-700") : "text-zinc-700")}>
-                            {opt.label}
-                          </span>
-                        </div>
-                        <span className={cn(
-                          "text-[10px] font-bold px-2 py-0.5 rounded-full",
-                          opt.premium
-                            ? "bg-amber-50 text-amber-700 border border-amber-300"
-                            : "bg-zinc-100 text-zinc-500"
-                        )}>{opt.badge}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-violet-100 bg-violet-50 p-3 space-y-1">
-              <p className="text-sm font-semibold text-violet-900">Messages vocaux des clients</p>
-              <p className="text-xs text-violet-700">WhatsApp officiel : Gemini 3.1 Flash Lite comprend les vocaux avec votre clé OpenRouter. L’IA répond directement au message vocal, sans répéter sa transcription.</p>
-              <button type="button" role="switch" aria-checked={!!metaVoiceSettings?.voiceReplies} disabled={!metaVoiceSettings?.active || voiceRepliesMutation.isPending} onClick={() => voiceRepliesMutation.mutate(!metaVoiceSettings?.voiceReplies)} className="flex items-center justify-between w-full gap-3 py-2 text-left text-sm font-semibold text-violet-900 disabled:opacity-50" aria-label="Répondre en vocal aux messages vocaux">
-                <span>Répondre en vocal aux messages vocaux</span><span className={cn("px-3 py-1 rounded-full text-xs", metaVoiceSettings?.voiceReplies ? "bg-violet-700 text-white" : "bg-white text-zinc-500")}>{metaVoiceSettings?.voiceReplies ? "Activé" : "Désactivé"}</span>
-              </button>
-              <p className="text-xs text-violet-700">Vocal reçu : réponse vocale directe, sans copie écrite. Message écrit reçu : réponse écrite uniquement. Voix IA en Darija marocaine ; consomme des crédits OpenRouter. Si la génération du vocal échoue, une réponse écrite prend le relais.</p>
-              <p className="text-xs text-violet-700">Les modifications et confirmations suivent les mêmes règles que les messages écrits.</p>
-              <button type="button" disabled={!hasOrKey || audioPreviewMutation.isPending} onClick={() => { setAudioPreview(null); audioPreviewMutation.mutate(); }} className="text-xs font-semibold underline disabled:opacity-50 text-violet-800">
-                {audioPreviewMutation.isPending ? "Analyse du vocal…" : "Tester la compréhension du dernier vocal"}
-              </button>
-              <p className="text-[11px] text-violet-700">Analyse le dernier vocal reçu depuis 24 h. Aucun message envoyé, aucune commande modifiée. Consomme les crédits OpenRouter de votre compte.</p>
-              {audioPreview?.transcript && <p className="text-sm text-violet-900 whitespace-pre-wrap" dir="auto">{audioPreview.transcript}</p>}
-              {audioPreview?.error && <p className="text-xs text-red-700" role="alert">{audioPreview.error}</p>}
-            </div>
-
-            {/* Clear key */}
-            {hasOrKey && (
-              <button
-                onClick={async () => {
-                  setClearingOrKey(true);
-                  try {
-                    await saveSettingsMutation.mutateAsync({ ...s, openrouterApiKey: "" });
-                    toast({ title: "Clé supprimée", description: "La clé OpenRouter a été retirée de votre magasin." });
-                  } finally { setClearingOrKey(false); }
-                }}
-                disabled={clearingOrKey || saveSettingsMutation.isPending}
-                className="text-xs text-red-500 hover:text-red-700 underline transition-colors"
-                data-testid="button-clear-openrouter-key"
-              >
-                {clearingOrKey ? "Suppression..." : "Supprimer la clé OpenRouter"}
-              </button>
-            )}
+    {/* ── Paramètres AI — OpenRouter ───────────────── */}
+    <div className="bg-white rounded-2xl border-2 p-5 space-y-4" style={{ borderColor: hasOrKey ? "rgba(197,160,89,0.5)" : "rgba(197,160,89,0.25)" }}>
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "linear-gradient(135deg, #7c3aed, #5b21b6)" }}>
+            <Zap className="w-5 h-5 text-white" />
           </div>
-
-          {/* Green API — WhatsApp connection (per-store) */}
-          <div className="bg-white rounded-2xl border border-zinc-100 p-5 space-y-3">
-            <div>
-              <p className="text-sm font-bold text-zinc-800">Connexion WhatsApp (Green API)</p>
-              <p className="text-xs text-zinc-400">
-                Chaque magasin utilise son propre numéro WhatsApp. Créez un compte sur{" "}
-                <a href="https://green-api.com" target="_blank" rel="noopener noreferrer" className="underline" style={{ color: GOLD }}>green-api.com</a>,
-                scannez le QR code avec votre numéro, puis collez vos identifiants ici.
-              </p>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-zinc-500">Instance ID</label>
-              <input
-                type="text"
-                value={gaInstanceInput}
-                onChange={e => setGaInstanceInput(e.target.value)}
-                placeholder="Ex: 710722733767"
-                className="w-full bg-white border border-zinc-200 rounded-xl px-3 py-2.5 text-sm text-zinc-800"
-                data-testid="input-green-api-instance-id"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-zinc-500">API Token</label>
-              <div className="relative">
-                <input
-                  type={showGaToken ? "text" : "password"}
-                  value={gaTokenInput}
-                  onChange={e => setGaTokenInput(e.target.value)}
-                  placeholder={s?.hasGreenApiCreds ? "•••••••••••••••••••• (déjà enregistré)" : "Collez votre API Token ici"}
-                  className="w-full bg-white border border-zinc-200 rounded-xl px-3 py-2.5 pr-10 text-sm text-zinc-800"
-                  data-testid="input-green-api-token"
-                />
-                <button type="button" onClick={() => setShowGaToken(v => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400">
-                  {showGaToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={async () => {
-                  setGaTesting(true);
-                  setGaTestResult(null);
-                  try {
-                    const instanceId = gaInstanceInput.trim() || s?.greenApiInstanceId;
-                    // The server can reuse this store's saved token for the same instance.
-                    const apiToken = gaTokenInput.trim();
-                    if (!instanceId || (!apiToken && !s?.hasGreenApiCreds)) {
-                      setGaTestResult({ ok: false, message: "Entrez Instance ID et API Token pour tester." });
-                      return;
-                    }
-                    const res = await fetch("/api/automation/green-api-test", {
-                      method: "POST", credentials: "include",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ instanceId, apiToken }),
-                    });
-                    if (!res.headers.get("content-type")?.includes("application/json")) {
-                      throw new Error("Le service de connexion Green API est indisponible. Actualisez la page puis réessayez.");
-                    }
-                    const data = await res.json();
-                    setGaTestResult({ ok: !!data.ok, message: data.message || "Erreur" });
-                  } catch (e: any) {
-                    setGaTestResult({ ok: false, message: e.message });
-                  } finally {
-                    setGaTesting(false);
-                  }
-                }}
-                disabled={gaTesting}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 text-zinc-700 disabled:opacity-50"
-                data-testid="button-test-green-api"
-              >
-                {gaTesting ? "Test en cours..." : "Tester la connexion"}
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const instanceId = gaInstanceInput.trim() || s?.greenApiInstanceId;
-                  const apiToken = gaTokenInput.trim();
-                  if (!instanceId || (!apiToken && !s?.hasGreenApiCreds)) {
-                    setGaQrError("Entrez Instance ID et API Token pour afficher le QR code.");
-                    setGaQrImage(null);
-                    setGaQrOpen(true);
-                    return;
-                  }
-                  setGaQrOpen(true);
-                  setGaQrLoading(true);
-                  setGaQrImage(null);
-                  setGaQrError(null);
-                  try {
-                    const res = await fetch("/api/automation/green-api-qr", {
-                      method: "POST", credentials: "include",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ instanceId, apiToken }),
-                    });
-                    if (!res.headers.get("content-type")?.includes("application/json")) {
-                      throw new Error("Le service de connexion Green API est indisponible. Actualisez la page puis réessayez.");
-                    }
-                    const data = await res.json();
-                    if (data.ok && data.qrBase64) {
-                      setGaQrImage(data.qrBase64);
-                    } else if (data.alreadyLogged) {
-                      setGaQrError("✅ Déjà connecté — aucun QR code nécessaire.");
-                    } else {
-                      setGaQrError(data.message || "Impossible d'afficher le QR code.");
-                    }
-                  } catch (e: any) {
-                    setGaQrError(e.message);
-                  } finally {
-                    setGaQrLoading(false);
-                  }
-                }}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 text-zinc-700"
-                data-testid="button-show-green-api-qr"
-              >
-                Afficher le QR Code
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  await saveSettingsMutation.mutateAsync({
-                    ...s,
-                    greenApiInstanceId: gaInstanceInput.trim(),
-                    ...(gaTokenInput.trim() ? { greenApiApiToken: gaTokenInput.trim() } : {}),
-                  });
-                  setGaTokenInput("");
-                }}
-                disabled={saveSettingsMutation.isPending || !gaInstanceInput.trim()}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-white disabled:opacity-50"
-                style={{ background: GOLD }}
-                data-testid="button-save-green-api"
-              >
-                Enregistrer
-              </button>
-              {s?.hasGreenApiCreds && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setClearingGaCreds(true);
-                    try {
-                      await saveSettingsMutation.mutateAsync({ ...s, greenApiInstanceId: "", greenApiApiToken: "" });
-                      setGaInstanceInput(""); setGaTokenInput("");
-                      toast({ title: "Identifiants Green API supprimés" });
-                    } finally { setClearingGaCreds(false); }
-                  }}
-                  disabled={clearingGaCreds}
-                  className="text-xs text-red-500 hover:text-red-700 underline"
-                  data-testid="button-clear-green-api"
-                >
-                  {clearingGaCreds ? "Suppression..." : "Supprimer"}
-                </button>
-              )}
-            </div>
-
-            {gaTestResult && (
-              <div className={cn("rounded-xl p-3 text-xs flex items-start gap-2", gaTestResult.ok ? "bg-emerald-50 border border-emerald-200 text-emerald-700" : "bg-red-50 border border-red-200 text-red-600")}>
-                {gaTestResult.ok ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" /> : <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
-                <p>{gaTestResult.message}</p>
-              </div>
-            )}
-
-            {s?.hasGreenApiCreds && !gaTestResult && (
-              <div className="rounded-xl p-3 text-xs flex items-start gap-2 bg-emerald-50 border border-emerald-200 text-emerald-700">
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                <p>Identifiants enregistrés pour ce magasin (Instance ID: {s.greenApiInstanceId}).</p>
-              </div>
-            )}
-          </div>
-
-          {/* QR Code modal — scan without leaving the platform */}
-          {gaQrOpen && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(0,0,0,0.55)" }}>
-              <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden">
-                <div className="flex items-center justify-between px-5 py-4" style={{ background: NAVY }}>
-                  <h2 className="text-sm font-bold text-white flex items-center gap-2"><Smartphone className="w-4 h-4" /> Scanner le QR Code WhatsApp</h2>
-                  <button onClick={() => setGaQrOpen(false)} className="text-white/60 hover:text-white"><X className="w-5 h-5" /></button>
-                </div>
-                <div className="p-6 flex flex-col items-center gap-4">
-                  {gaQrLoading && <Loader2 className="w-8 h-8 animate-spin text-zinc-300" />}
-                  {!gaQrLoading && gaQrImage && (
-                    <>
-                      <img src={gaQrImage.startsWith("data:") ? gaQrImage : `data:image/png;base64,${gaQrImage}`} alt="QR Code WhatsApp" className="w-56 h-56 rounded-xl border border-zinc-100" />
-                      <p className="text-xs text-zinc-500 text-center">Ouvrez WhatsApp sur le téléphone du magasin → Paramètres → Appareils liés → Lier un appareil, puis scannez ce code.</p>
-                    </>
-                  )}
-                  {!gaQrLoading && !gaQrImage && gaQrError && (
-                    <div className="rounded-xl p-3 text-xs bg-red-50 border border-red-200 text-red-600 w-full text-center">{gaQrError}</div>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* AI Toggle */}
-          <div className="bg-white rounded-2xl border border-zinc-100 p-5">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: `linear-gradient(135deg, ${NAVY}, #2d2a7a)` }}>
-                  <Bot className="w-5 h-5 text-white" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-zinc-800">Agent IA — {currentModel.label}</p>
-                  <p className="text-xs text-zinc-400">Confirmation automatique en Darija</p>
-                </div>
-              </div>
-              <button
-                onClick={() => {
-                  const updated = { ...s, enabled: s?.enabled ? 0 : 1 };
-                  saveSettingsMutation.mutate({ enabled: updated.enabled });
-                }}
-                className={cn("relative w-12 h-6 rounded-full transition-all", s?.enabled ? "" : "bg-zinc-200")}
-                style={s?.enabled ? { background: GOLD } : {}}
-                disabled={saveSettingsMutation.isPending || settingsLoading}
-                data-testid="toggle-ai-enabled"
-              >
-                <span className={cn("absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-all", s?.enabled ? "left-6" : "left-0.5")} />
-              </button>
-            </div>
-
-            <div className="rounded-xl p-3 text-xs flex items-start gap-2" style={{ background: s?.enabled ? "rgba(197,160,89,0.08)" : "rgba(239,68,68,0.05)", border: `1px solid ${s?.enabled ? "rgba(197,160,89,0.2)" : "rgba(239,68,68,0.15)"}` }}>
-              {s?.enabled ? <Zap className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: GOLD }} /> : <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />}
-              <p className={s?.enabled ? "text-amber-700" : "text-red-500"}>
-                {s?.enabled ? (s?.hasWhatsAppConnection && (s?.hasOpenRouterKey || s?.hasOpenAiKey) ? "L'agent IA est actif avec les connexions de votre compte. Il génère des messages de confirmation en Darija pour les nouvelles commandes." : "L'agent IA est en attente de vos connexions WhatsApp et OpenRouter.") : "L'agent IA est désactivé. Activez-le pour la confirmation automatique."}
-              </p>
-            </div>
-          </div>
-
-          {(!s?.hasWhatsAppConnection || !(s?.hasOpenRouterKey || s?.hasOpenAiKey)) && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-              Pour démarrer la confirmation automatique, enregistrez votre propre clé OpenRouter et votre connexion WhatsApp. Chaque compte utilise exclusivement ses propres connexions.
-            </div>
-          )}
-
-          {/* Scope: which orders the AI handles */}
-          <div className="bg-white rounded-2xl border border-zinc-100 p-5">
-            <p className="text-sm font-bold text-zinc-800 mb-1">Commandes gérées par l'IA</p>
-            <p className="text-xs text-zinc-400 mb-3">Choisissez les sources autorisées. Ce choix est enregistré automatiquement.</p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {[
-                { value: "all_sources", label: "Toutes les sources", desc: "Sheet, Shopify, ajout manuel, import, WhatsApp…" },
-                { value: "whatsapp_only", label: "WhatsApp uniquement", desc: "Commandes reçues directement sur WhatsApp" },
-                { value: "non_whatsapp", label: "Site et autres sources", desc: "Site, Sheet, Shopify, manuel, import… hors WhatsApp" },
-              ].map(opt => (
-                <button
-                  key={opt.value}
-                  onClick={() => {
-                    saveSettingsMutation.mutate({ scopeMode: opt.value });
-                  }}
-                  className="text-left rounded-xl p-3 border-2 transition-all"
-                  style={{
-                    borderColor: (s?.scopeMode || "all_sources") === opt.value ? GOLD : "rgb(244,244,245)",
-                    background: (s?.scopeMode || "all_sources") === opt.value ? "rgba(197,160,89,0.06)" : "white",
-                  }}
-                  disabled={saveSettingsMutation.isPending || settingsLoading}
-                  aria-pressed={(s?.scopeMode || "all_sources") === opt.value}
-                  data-testid={`button-scope-${opt.value}`}
-                >
-                  <p className="text-xs font-bold text-zinc-800">{opt.label}</p>
-                  <p className="text-[11px] text-zinc-400 mt-0.5">{opt.desc}</p>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Products selector */}
-          <div className="bg-white rounded-2xl border border-zinc-100 p-5">
-            <p className="text-sm font-bold text-zinc-700 mb-1">Produits activés pour l'IA</p>
-            <p className="text-xs text-zinc-400 mb-3">Sans sélection : tous les produits. Sinon, seuls les produits cochés sont traités, selon la source choisie. Après sauvegarde, l'IA démarre automatiquement sur les commandes en Nouveaux, puis sur les nouvelles commandes (vérification chaque minute). La confirmation finale attend la réponse du client.</p>
-            {products.length === 0 ? (
-              <p className="text-xs text-zinc-400">Aucun produit trouvé.</p>
-            ) : (
-              <div className="space-y-2 max-h-48 overflow-y-auto">
-                {products.map((p: any) => {
-                  const enabled = (s?.enabledProductIds ?? []).includes(p.id);
-                  return (
-                    <label key={p.id} className="flex items-center gap-3 cursor-pointer" data-testid={`product-toggle-${p.id}`}>
-                      <input type="checkbox" checked={enabled} disabled={saveSettingsMutation.isPending || settingsLoading} onChange={() => {
-                        const ids: number[] = s?.enabledProductIds ?? [];
-                        const next = enabled ? ids.filter((x: number) => x !== p.id) : [...ids, p.id];
-                        const updated = { ...s, enabledProductIds: next };
-                        setLocalSettings(updated);
-                      }} className="rounded border-zinc-300" />
-                      <span className="text-sm text-zinc-700">{p.name}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-            <button onClick={() => saveSettingsMutation.mutate({ enabledProductIds: s?.enabledProductIds ?? [] })} disabled={saveSettingsMutation.isPending || settingsLoading} className="mt-3 text-xs font-semibold px-3 py-1.5 rounded-lg text-white transition-opacity hover:opacity-90" style={{ background: NAVY }} data-testid="button-save-products">
-              {saveSettingsMutation.isPending ? "Sauvegarde..." : "Sauvegarder"}
-            </button>
-          </div>
-
-          {/* System prompt */}
-          <div className="bg-white rounded-2xl border border-zinc-100 p-5">
-            <p className="text-sm font-bold text-zinc-700 mb-2">Prompt Système (Darija)</p>
-            <textarea
-              value={s?.systemPrompt ?? DEFAULT_SYSTEM_PROMPT}
-              onChange={e => setLocalSettings({ ...s, systemPrompt: e.target.value })}
-              rows={6}
-              className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm focus:outline-none focus:border-zinc-400 resize-none font-mono"
-              dir="rtl"
-              data-testid="textarea-system-prompt"
-            />
-            <button onClick={() => saveSettingsMutation.mutate({ systemPrompt: s?.systemPrompt ?? DEFAULT_SYSTEM_PROMPT })} disabled={saveSettingsMutation.isPending || settingsLoading} className="mt-2 text-xs font-semibold px-3 py-1.5 rounded-lg text-white transition-opacity hover:opacity-90" style={{ background: NAVY }}>
-              {saveSettingsMutation.isPending ? "..." : "Sauvegarder le prompt"}
-            </button>
+          <div>
+            <p className="text-sm font-bold text-zinc-800">Paramètres AI — OpenRouter</p>
+            <p className="text-xs text-zinc-400">Clé API + modèle pour votre magasin</p>
           </div>
         </div>
-
-        {/* Recent AI logs */}
-        <div className="bg-white rounded-2xl border border-zinc-100 p-5">
-          <p className="text-sm font-bold text-zinc-700 mb-3">Journal IA récent</p>
-          {aiLogs.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-8 text-zinc-400">
-              <MessageCircle className="w-8 h-8 mb-2 opacity-20" />
-              <p className="text-xs">Aucune conversation IA pour l'instant.</p>
-            </div>
-          ) : (
-            <div className="space-y-2 max-h-80 overflow-y-auto">
-              {[...aiLogs].reverse().slice(0, 20).map((log: any) => (
-                <div key={log.id} className={cn("rounded-xl p-3 text-xs", log.role === "assistant" ? "border" : log.role === "system" ? "border" : "bg-zinc-50 border border-zinc-100")} style={log.role === "assistant" ? { background: "rgba(30,27,75,0.05)", borderColor: "rgba(30,27,75,0.15)" } : log.role === "system" ? { background: "rgba(197,160,89,0.06)", borderColor: "rgba(197,160,89,0.2)" } : {}}>
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-bold capitalize" style={{ color: log.role === "assistant" ? NAVY : log.role === "system" ? GOLD : "#71717a" }}>{log.role}</span>
-                    {log.orderId && <span className="text-zinc-400">Cmd #{log.orderId}</span>}
-                  </div>
-                  <p className="text-zinc-600 whitespace-pre-wrap" dir={log.role === "assistant" ? "rtl" : "ltr"}>{log.message}</p>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Nouveau orders list */}
-      <div className="bg-white rounded-2xl border border-zinc-100 overflow-hidden">
-        <div className="px-5 py-3 border-b border-zinc-100 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 text-zinc-400" />
-            <span className="text-sm font-bold text-zinc-700">Commandes Nouvelles ({nouveauOrders.length})</span>
+        {hasOrKey ? (
+          <div className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full" style={{ color: GOLD, background: "rgba(197,160,89,0.1)", border: "1px solid rgba(197,160,89,0.3)" }}>
+            <Check className="w-3 h-3" /> Clé configurée
           </div>
-          <button onClick={() => refetchOrders()} className="p-1.5 rounded-lg hover:bg-zinc-100 transition-colors" data-testid="button-refresh-orders">
-            <RefreshCw className="w-3.5 h-3.5 text-zinc-400" />
-          </button>
-        </div>
-
-        {ordersLoading ? (
-          <div className="flex items-center justify-center py-10 gap-2 text-zinc-400"><Loader2 className="w-4 h-4 animate-spin" /> Chargement...</div>
-        ) : nouveauOrders.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-10 text-zinc-400"><CheckCircle2 className="w-8 h-8 mb-2 opacity-20" /><p className="text-sm">Aucune commande nouvelle en attente.</p></div>
         ) : (
-          <div className="divide-y divide-zinc-50">
-            {nouveauOrders.map((order: any) => (
-              <div key={order.id} className="px-5 py-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-xs font-bold text-white" style={{ background: NAVY }}>
-                    #{order.id}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-sm font-bold text-zinc-800">{order.customerName}</p>
-                      <span className="text-xs text-zinc-400">{order.customerPhone}</span>
-                      <span className="text-xs text-zinc-400">· {order.customerCity}</span>
-                    </div>
-                    {aiMsgMap[order.id] && (
-                      <div className="mt-2 rounded-xl p-3 text-xs" style={{ background: "rgba(30,27,75,0.04)", border: "1px solid rgba(30,27,75,0.12)" }}>
-                        <p className="font-semibold mb-1" style={{ color: NAVY }}>Message IA généré :</p>
-                        <p className="text-zinc-600 whitespace-pre-wrap" dir="rtl">{aiMsgMap[order.id]}</p>
-                        <div className="flex gap-2 mt-2">
-                          <button onClick={() => { navigator.clipboard.writeText(aiMsgMap[order.id]); }} className="flex items-center gap-1 transition-colors hover:opacity-80" style={{ color: NAVY }}>
-                            <Copy className="w-3 h-3" /> Copier
-                          </button>
-                          <a href={`https://wa.me/${order.customerPhone?.replace(/\D/g, "")}?text=${encodeURIComponent(aiMsgMap[order.id])}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 transition-colors hover:opacity-80" style={{ color: GOLD }}>
-                            <MessageCircle className="w-3 h-3" /> Envoyer WA
-                          </a>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex gap-2 shrink-0">
-                    <button
-                      onClick={() => generateMutation.mutate(order.id)}
-                      disabled={loadingId === order.id}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-                      style={{ background: `linear-gradient(135deg, ${NAVY}, #2d2a7a)` }}
-                      data-testid={`button-generate-ai-${order.id}`}
-                    >
-                      {loadingId === order.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Bot className="w-3 h-3" />}
-                      Générer IA
-                    </button>
-                    <button
-                      onClick={() => confirmMutation.mutate(order.id)}
-                      disabled={confirmMutation.isPending}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-                      style={{ background: GOLD }}
-                      data-testid={`button-confirm-order-${order.id}`}
-                    >
-                      <Check className="w-3 h-3" /> Confirmer
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-600 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
+            <AlertCircle className="w-3 h-3" /> Clé manquante
           </div>
         )}
       </div>
+
+      {/* Warning banner when no key */}
+      {!hasOrKey && (
+        <div className="rounded-xl p-3 text-xs flex items-start gap-2" style={{ background: "rgba(239,68,68,0.05)", border: "1px solid rgba(239,68,68,0.2)" }}>
+          <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+          <p className="text-red-600 font-medium">
+            Configurez votre clé API OpenRouter pour activer la confirmation automatique en Darija.
+          </p>
+        </div>
+      )}
+
+      {/* OpenRouter API Key input */}
+      <div className="space-y-2">
+        <label className="text-xs font-semibold text-zinc-600 block">
+          {hasOrKey ? "Remplacer la clé OpenRouter" : "Clé API OpenRouter"}
+        </label>
+        <div className="flex gap-2">
+          <div className="relative flex-1">
+            <input
+              type={showOrKey ? "text" : "password"}
+              placeholder={hasOrKey ? "sk-or-••••••••••••••••••••" : "sk-or-v1-..."}
+              value={orKeyInput}
+              onChange={e => setOrKeyInput(e.target.value)}
+              className="w-full border border-zinc-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-violet-400 font-mono pr-10"
+              data-testid="input-openrouter-api-key"
+            />
+            <button
+              type="button"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600"
+              onClick={() => setShowOrKey(!showOrKey)}
+            >
+              {showOrKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+          <button
+            onClick={async () => {
+              if (!orKeyInput.trim()) {
+                toast({ title: "Clé vide", description: "Entrez une clé OpenRouter valide", variant: "destructive" });
+                return;
+              }
+              if (!orKeyInput.startsWith("sk-")) {
+                toast({ title: "Format invalide", description: "La clé OpenRouter doit commencer par sk-", variant: "destructive" });
+                return;
+              }
+              await saveSettingsMutation.mutateAsync({ ...s, openrouterApiKey: orKeyInput, aiModel: selectedModel });
+              setOrKeyInput("");
+            }}
+            disabled={saveSettingsMutation.isPending || !orKeyInput.trim()}
+            className="px-4 py-2 rounded-xl text-white text-sm font-bold transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+            style={{ background: "linear-gradient(135deg, #7c3aed, #5b21b6)" }}
+            data-testid="button-save-openrouter-key"
+          >
+            {saveSettingsMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : "Sauvegarder"}
+          </button>
+        </div>
+        <p className="text-[11px] text-zinc-400">
+          🔒 Stockée de façon sécurisée, isolée par magasin. Obtenez votre clé sur{" "}
+          <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" className="underline text-violet-500">openrouter.ai/keys</a>
+        </p>
+      </div>
+
+      {/* Model selector */}
+      <div className="space-y-2">
+        <label className="text-xs font-semibold text-zinc-600 block">Choisir le Modèle</label>
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setShowModelDropdown(!showModelDropdown)}
+            className="w-full flex items-center justify-between border border-zinc-200 rounded-xl px-4 py-2.5 text-sm bg-white hover:border-violet-300 transition-colors"
+            data-testid="select-ai-model"
+          >
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-zinc-800">{currentModel.label}</span>
+              <span className={cn(
+                "text-[10px] font-bold px-2 py-0.5 rounded-full border",
+                currentModel.premium
+                  ? "bg-amber-50 text-amber-700 border-amber-300"
+                  : "bg-violet-50 text-violet-600 border-violet-200"
+              )}>{currentModel.badge}</span>
+            </div>
+            <svg className={cn("w-4 h-4 text-zinc-400 transition-transform", showModelDropdown && "rotate-180")} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+          </button>
+          {showModelDropdown && (
+            <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-zinc-200 rounded-xl shadow-lg z-10 overflow-hidden">
+              {MODEL_OPTIONS.map(opt => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={async () => {
+                    await saveSettingsMutation.mutateAsync({ aiModel: opt.value });
+                    setSelectedModel(opt.value);
+                    setShowModelDropdown(false);
+                    toast({ title: `Modèle changé : ${opt.label}` });
+                  }}
+                  className={cn("w-full flex items-center justify-between px-4 py-3 text-sm hover:bg-violet-50 transition-colors text-left", selectedModel === opt.value && "bg-violet-50")}
+                  data-testid={`model-option-${opt.value}`}
+                >
+                  <div className="flex items-center gap-2">
+                    {selectedModel === opt.value && <Check className={cn("w-3.5 h-3.5", opt.premium ? "text-amber-500" : "text-violet-600")} />}
+                    {selectedModel !== opt.value && <span className="w-3.5 h-3.5" />}
+                    <span className={cn("font-medium", selectedModel === opt.value ? (opt.premium ? "text-amber-700" : "text-violet-700") : "text-zinc-700")}>
+                      {opt.label}
+                    </span>
+                  </div>
+                  <span className={cn(
+                    "text-[10px] font-bold px-2 py-0.5 rounded-full",
+                    opt.premium
+                      ? "bg-amber-50 text-amber-700 border border-amber-300"
+                      : "bg-zinc-100 text-zinc-500"
+                  )}>{opt.badge}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-violet-100 bg-violet-50 p-3 space-y-1">
+        <p className="text-sm font-semibold text-violet-900">Messages vocaux des clients</p>
+        <p className="text-xs text-violet-700">WhatsApp officiel : Gemini 3.1 Flash Lite comprend les vocaux avec votre clé OpenRouter. L’IA répond directement au message vocal, sans répéter sa transcription.</p>
+        <button type="button" role="switch" aria-checked={!!metaVoiceSettings?.voiceReplies} disabled={!metaVoiceSettings?.active || voiceRepliesMutation.isPending} onClick={() => voiceRepliesMutation.mutate(!metaVoiceSettings?.voiceReplies)} className="flex items-center justify-between w-full gap-3 py-2 text-left text-sm font-semibold text-violet-900 disabled:opacity-50" aria-label="Répondre en vocal aux messages vocaux">
+          <span>Répondre en vocal aux messages vocaux</span><span className={cn("px-3 py-1 rounded-full text-xs", metaVoiceSettings?.voiceReplies ? "bg-violet-700 text-white" : "bg-white text-zinc-500")}>{metaVoiceSettings?.voiceReplies ? "Activé" : "Désactivé"}</span>
+        </button>
+        <p className="text-xs text-violet-700">Vocal reçu : réponse vocale directe, sans copie écrite. Message écrit reçu : réponse écrite uniquement. Voix IA en Darija marocaine ; consomme des crédits OpenRouter. Si la génération du vocal échoue, une réponse écrite prend le relais.</p>
+        <p className="text-xs text-violet-700">Les modifications et confirmations suivent les mêmes règles que les messages écrits.</p>
+        <button type="button" disabled={!hasOrKey || audioPreviewMutation.isPending} onClick={() => { setAudioPreview(null); audioPreviewMutation.mutate(); }} className="text-xs font-semibold underline disabled:opacity-50 text-violet-800">
+          {audioPreviewMutation.isPending ? "Analyse du vocal…" : "Tester la compréhension du dernier vocal"}
+        </button>
+        <p className="text-[11px] text-violet-700">Analyse le dernier vocal reçu depuis 24 h. Aucun message envoyé, aucune commande modifiée. Consomme les crédits OpenRouter de votre compte.</p>
+        {audioPreview?.transcript && <p className="text-sm text-violet-900 whitespace-pre-wrap" dir="auto">{audioPreview.transcript}</p>}
+        {audioPreview?.error && <p className="text-xs text-red-700" role="alert">{audioPreview.error}</p>}
+      </div>
+
+      {/* Clear key */}
+      {hasOrKey && (
+        <button
+          onClick={async () => {
+            setClearingOrKey(true);
+            try {
+              await saveSettingsMutation.mutateAsync({ ...s, openrouterApiKey: "" });
+              toast({ title: "Clé supprimée", description: "La clé OpenRouter a été retirée de votre magasin." });
+            } finally { setClearingOrKey(false); }
+          }}
+          disabled={clearingOrKey || saveSettingsMutation.isPending}
+          className="text-xs text-red-500 hover:text-red-700 underline transition-colors"
+          data-testid="button-clear-openrouter-key"
+        >
+          {clearingOrKey ? "Suppression..." : "Supprimer la clé OpenRouter"}
+        </button>
+      )}
+    </div>
+
+    {/* AI Toggle */}
+    <div className="bg-white rounded-2xl border border-zinc-100 p-5">
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: `linear-gradient(135deg, ${NAVY}, #2d2a7a)` }}>
+            <Bot className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-zinc-800">Agent IA — {currentModel.label}</p>
+            <p className="text-xs text-zinc-400">Confirmation automatique en Darija</p>
+          </div>
+        </div>
+        <button
+          onClick={() => {
+            const updated = { ...s, enabled: s?.enabled ? 0 : 1 };
+            saveSettingsMutation.mutate({ enabled: updated.enabled });
+          }}
+          className={cn("relative w-12 h-6 rounded-full transition-all", s?.enabled ? "" : "bg-zinc-200")}
+          style={s?.enabled ? { background: GOLD } : {}}
+          disabled={saveSettingsMutation.isPending || settingsLoading}
+          data-testid="toggle-ai-enabled"
+        >
+          <span className={cn("absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-all", s?.enabled ? "left-6" : "left-0.5")} />
+        </button>
+      </div>
+
+      <div className="rounded-xl p-3 text-xs flex items-start gap-2" style={{ background: s?.enabled ? "rgba(197,160,89,0.08)" : "rgba(239,68,68,0.05)", border: `1px solid ${s?.enabled ? "rgba(197,160,89,0.2)" : "rgba(239,68,68,0.15)"}` }}>
+        {s?.enabled ? <Zap className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: GOLD }} /> : <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />}
+        <p className={s?.enabled ? "text-amber-700" : "text-red-500"}>
+          {s?.enabled ? (hasWhatsAppConnection && (s?.hasOpenRouterKey || s?.hasOpenAiKey) ? "L'agent IA est actif avec les connexions de votre compte. Il génère des messages de confirmation en Darija pour les nouvelles commandes." : "L'agent IA est en attente de vos connexions WhatsApp et OpenRouter.") : "L'agent IA est désactivé. Activez-le pour la confirmation automatique."}
+        </p>
+      </div>
+    </div>
+
+    {(!hasWhatsAppConnection || !(s?.hasOpenRouterKey || s?.hasOpenAiKey)) && (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+        Pour démarrer la confirmation automatique, enregistrez votre propre clé OpenRouter et votre connexion WhatsApp. Chaque compte utilise exclusivement ses propres connexions.
+      </div>
+    )}
+
+    {/* Scope: which orders the AI handles */}
+    <div className="bg-white rounded-2xl border border-zinc-100 p-5">
+      <p className="text-sm font-bold text-zinc-800 mb-1">Commandes gérées par l'IA</p>
+      <p className="text-xs text-zinc-400 mb-3">Choisissez les sources autorisées. Ce choix est enregistré automatiquement.</p>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        {[
+          { value: "all_sources", label: "Toutes les sources", desc: "Sheet, Shopify, ajout manuel, import, WhatsApp…" },
+          { value: "whatsapp_only", label: "WhatsApp uniquement", desc: "Commandes reçues directement sur WhatsApp" },
+          { value: "non_whatsapp", label: "Site et autres sources", desc: "Site, Sheet, Shopify, manuel, import… hors WhatsApp" },
+        ].map(opt => (
+          <button
+            key={opt.value}
+            onClick={() => {
+              saveSettingsMutation.mutate({ scopeMode: opt.value });
+            }}
+            className="text-left rounded-xl p-3 border-2 transition-all"
+            style={{
+              borderColor: (s?.scopeMode || "all_sources") === opt.value ? GOLD : "rgb(244,244,245)",
+              background: (s?.scopeMode || "all_sources") === opt.value ? "rgba(197,160,89,0.06)" : "white",
+            }}
+            disabled={saveSettingsMutation.isPending || settingsLoading}
+            aria-pressed={(s?.scopeMode || "all_sources") === opt.value}
+            data-testid={`button-scope-${opt.value}`}
+          >
+            <p className="text-xs font-bold text-zinc-800">{opt.label}</p>
+            <p className="text-[11px] text-zinc-400 mt-0.5">{opt.desc}</p>
+          </button>
+        ))}
+      </div>
+    </div>
+
+    {/* Products selector */}
+    <div className="bg-white rounded-2xl border border-zinc-100 p-5">
+      <p className="text-sm font-bold text-zinc-700 mb-1">Produits activés pour l'IA</p>
+      <p className="text-xs text-zinc-400 mb-3">Sans sélection : tous les produits. Sinon, seuls les produits cochés sont traités, selon la source choisie. Après sauvegarde, l'IA démarre automatiquement sur les commandes en Nouveaux, puis sur les nouvelles commandes (vérification chaque minute). La confirmation finale attend la réponse du client.</p>
+      {products.length === 0 ? (
+        <p className="text-xs text-zinc-400">Aucun produit trouvé.</p>
+      ) : (
+        <div className="space-y-2 max-h-48 overflow-y-auto">
+          {products.map((p: any) => {
+            const enabled = (s?.enabledProductIds ?? []).includes(p.id);
+            return (
+              <label key={p.id} className="flex items-center gap-3 cursor-pointer" data-testid={`product-toggle-${p.id}`}>
+                <input type="checkbox" checked={enabled} disabled={saveSettingsMutation.isPending || settingsLoading} onChange={() => {
+                  const ids: number[] = s?.enabledProductIds ?? [];
+                  const next = enabled ? ids.filter((x: number) => x !== p.id) : [...ids, p.id];
+                  const updated = { ...s, enabledProductIds: next };
+                  setLocalSettings(updated);
+                }} className="rounded border-zinc-300" />
+                <span className="text-sm text-zinc-700">{p.name}</span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+      <button onClick={() => saveSettingsMutation.mutate({ enabledProductIds: s?.enabledProductIds ?? [] })} disabled={saveSettingsMutation.isPending || settingsLoading} className="mt-3 text-xs font-semibold px-3 py-1.5 rounded-lg text-white transition-opacity hover:opacity-90" style={{ background: NAVY }} data-testid="button-save-products">
+        {saveSettingsMutation.isPending ? "Sauvegarde..." : "Sauvegarder"}
+      </button>
+    </div>
+
+    {/* System prompt */}
+    <div className="bg-white rounded-2xl border border-zinc-100 p-5">
+      <p className="text-sm font-bold text-zinc-700 mb-2">Prompt Système (Darija)</p>
+      <textarea
+        value={s?.systemPrompt ?? DEFAULT_SYSTEM_PROMPT}
+        onChange={e => setLocalSettings({ ...s, systemPrompt: e.target.value })}
+        rows={6}
+        className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm focus:outline-none focus:border-zinc-400 resize-none font-mono"
+        dir="rtl"
+        data-testid="textarea-system-prompt"
+      />
+      <button onClick={() => saveSettingsMutation.mutate({ systemPrompt: s?.systemPrompt ?? DEFAULT_SYSTEM_PROMPT })} disabled={saveSettingsMutation.isPending || settingsLoading} className="mt-2 text-xs font-semibold px-3 py-1.5 rounded-lg text-white transition-opacity hover:opacity-90" style={{ background: NAVY }}>
+        {saveSettingsMutation.isPending ? "..." : "Sauvegarder le prompt"}
+      </button>
+    </div>
     </div>
   );
 }
 
-/* ════════════════════════════════════════════════════════════════
-   TAB 3 — WHATSAPP CONNECTION (Baileys — direct QR, no browser)
-════════════════════════════════════════════════════════════════ */
 function WhatsappTab() {
   const { toast } = useToast();
-
-  /* ── Real-time state (from SSE + polling fallback) ─────────── */
-  const [waState, setWaState]       = useState<string>("idle");
-  const [phone, setPhone]           = useState<string | null>(null);
-  const [qrUrl, setQrUrl]           = useState<string | null>(null);
-  const [sseOk, setSseOk]           = useState(false);
 
   /* ── Auto-send settings ─────────────────────────────────────── */
   const [autoSettings, setAutoSettings] = useState({ aiConfirmation: false, recoveryMessages: false, marketingAuto: false });
@@ -1930,159 +1498,6 @@ function WhatsappTab() {
       setSettingsSaving(false);
     }
   };
-
-  /* ── Pairing code method toggle (phone is primary) ─────────── */
-  const [connMethod, setConnMethod]     = useState<"qr" | "phone">("phone");
-  const [pairingPhone, setPairingPhone] = useState("");
-  const [pairingCode, setPairingCode]   = useState<string | null>(null);
-  const [pairingError, setPairingError] = useState<string | null>(null);
-  const [codeCopied, setCodeCopied]     = useState(false);
-
-  /**
-   * Ref mirror of pairingCode — always up-to-date inside SSE/polling callbacks
-   * (React state closures would capture a stale value otherwise)
-   */
-  const pairingCodeRef = useRef<string | null>(null);
-  useEffect(() => { pairingCodeRef.current = pairingCode; }, [pairingCode]);
-
-  /* Subscribe to SSE for instant QR / status updates */
-  useEffect(() => {
-    let es: EventSource | null = null;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
-
-    function connect() {
-      es = new EventSource("/api/automation/whatsapp/events", { withCredentials: true });
-
-      es.addEventListener("wa_status", (e: MessageEvent) => {
-        try {
-          const d = JSON.parse(e.data);
-          const newState = d.state ?? "idle";
-          setSseOk(true);
-
-          // 🔒 PAIRING LOCK: while a pairing code is on screen, only let
-          // "connected" or "idle" break through — never switch to "qr"
-          if (pairingCodeRef.current && newState !== "connected" && newState !== "idle") {
-            return;
-          }
-
-          setWaState(newState);
-          setPhone(d.phone ?? null);
-          setQrUrl(d.qr ?? null);
-          if (newState === "connected") setPairingCode(null);
-          if (newState === "idle" && pairingCodeRef.current) {
-            // Code expired / connection dropped — go back to phone input form
-            setPairingCode(null);
-            setPairingError("Le code a expiré ou la connexion a été interrompue. Générez un nouveau code.");
-          }
-        } catch { /* ignore parse error */ }
-      });
-
-      es.onerror = () => {
-        es?.close();
-        setSseOk(false);
-        retryTimer = setTimeout(connect, 5000);
-      };
-    }
-
-    connect();
-    return () => {
-      es?.close();
-      if (retryTimer) clearTimeout(retryTimer);
-    };
-  }, []);
-
-  /* Polling fallback — 2s interval, keeps UI in sync even without SSE */
-  const statusQuery = useQuery<{ state: string; phone: string | null; qr: string | null }>({
-    queryKey: ["/api/automation/whatsapp/status"],
-    queryFn: () => fetch("/api/automation/whatsapp/status", { credentials: "include" }).then(r => r.json()),
-    refetchInterval: sseOk ? 8000 : 2000, // slower polling when SSE is working
-  });
-
-  useEffect(() => {
-    if (statusQuery.data) {
-      const newState = statusQuery.data.state ?? "idle";
-
-      // 🔒 PAIRING LOCK: same guard as SSE — don't let polling override the pairing code view
-      if (pairingCodeRef.current && newState !== "connected" && newState !== "idle") {
-        return;
-      }
-
-      setWaState(newState);
-      setPhone(statusQuery.data.phone ?? null);
-      if (statusQuery.data.qr && !pairingCodeRef.current) setQrUrl(statusQuery.data.qr);
-      if (newState === "connected") setPairingCode(null);
-      if (newState === "idle" && pairingCodeRef.current) {
-        setPairingCode(null);
-        setPairingError("Le code a expiré ou la connexion a été interrompue. Générez un nouveau code.");
-      }
-    }
-  }, [statusQuery.data]);
-
-  /* ── Mutations ─────────────────────────────────────────────── */
-  const connectMutation = useMutation({
-    mutationFn: () => fetch("/api/automation/whatsapp/connect", { method: "POST", credentials: "include" }).then(r => r.json()),
-    onSuccess: () => {
-      setWaState("connecting");
-      statusQuery.refetch();
-    },
-    onError: () => toast({ title: "Erreur de connexion", variant: "destructive" }),
-  });
-
-  const resetMutation = useMutation({
-    mutationFn: () => fetch("/api/automation/whatsapp/reset", { method: "POST", credentials: "include" }).then(r => r.json()),
-    onSuccess: () => {
-      setWaState("connecting");
-      setQrUrl(null);
-      toast({ title: "🔄 Réinitialisation en cours", description: "Un nouveau QR Code sera généré dans quelques secondes." });
-      statusQuery.refetch();
-    },
-    onError: () => toast({ title: "Erreur de réinitialisation", variant: "destructive" }),
-  });
-
-  const disconnectMutation = useMutation({
-    mutationFn: () => fetch("/api/automation/whatsapp/disconnect", { method: "POST", credentials: "include" }).then(r => r.json()),
-    onSuccess: () => {
-      setWaState("idle");
-      setPhone(null);
-      setQrUrl(null);
-      toast({ title: "WhatsApp déconnecté. Session effacée." });
-    },
-  });
-
-  const testSendMutation = useMutation({
-    mutationFn: () => fetch("/api/automation/whatsapp/test", { method: "POST", credentials: "include" }).then(r => r.json()),
-    onSuccess: (data) => toast({ title: "✅ Message de test envoyé !", description: data.message ?? "Vérifiez votre WhatsApp." }),
-    onError: () => toast({ title: "Échec du test", description: "La connexion WhatsApp est peut-être instable.", variant: "destructive" }),
-  });
-
-  const pairingMutation = useMutation({
-    mutationFn: async (rawPhone: string) => {
-      const r = await fetch("/api/automation/whatsapp/pairing-code", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: rawPhone }),
-      });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.message ?? "Échec de la génération du code");
-      return data;
-    },
-    onSuccess: (data) => {
-      setPairingError(null);
-      if (data.code) {
-        // Set pairingCode first, THEN switch state so the lock is active before any SSE arrives
-        setPairingCode(data.code);
-        setWaState("connecting");
-        setQrUrl(null); // discard any cached QR
-      } else {
-        setPairingError(data.message ?? "Code non reçu — réessayez");
-      }
-    },
-    onError: (err: Error) => {
-      setPairingError(err.message ?? "Impossible de générer le code. Vérifiez le numéro et réessayez.");
-      setWaState("idle"); // reset in case SSE moved us to "connecting"
-    },
-  });
 
   /* ── Auto-send control panel (shown in every WhatsApp state) ─── */
   const ControlPanel = (
@@ -2148,10 +1563,9 @@ function WhatsappTab() {
     <div className="max-w-3xl mx-auto space-y-4">
       <MetaWhatsappConnection confirmationEnabled={autoSettings.aiConfirmation} />
       {ControlPanel}
-      <details className="rounded-2xl border border-zinc-200 bg-white p-4 text-sm">
-        <summary className="cursor-pointer font-medium text-zinc-600">Autre méthode de connexion</summary>
-        <p className="mt-3 text-xs text-zinc-500">Vous utilisez déjà Green API ? Retrouvez votre connexion dans IA Confirmation.</p>
-        <a href="#" onClick={(e) => { e.preventDefault(); (document.querySelector('[data-tab="ai"]') as HTMLElement)?.click(); }} className="mt-3 inline-block text-indigo-700 font-medium">Gérer ma connexion Green API</a>
+      <details className="rounded-2xl border border-zinc-200 bg-white p-4">
+        <summary className="cursor-pointer text-sm font-semibold">Réglages des confirmations et des réponses automatiques</summary>
+        <div className="mt-4"><WhatsAppAutomationSettings /></div>
       </details>
     </div>
   );
@@ -2450,725 +1864,6 @@ function MediaUploadRow({ label, icon, url, busy, accept, preview, onPick, onRem
           </button>
         )}
       </div>
-    </div>
-  );
-}
-
-/* ════════════════════════════════════════════════════════════════
-   TAB 4 — LIVE MONITORING
-════════════════════════════════════════════════════════════════ */
-function LiveMonitoringTab() {
-  const [mode, setMode] = useState<"messages" | "whatsapp" | "ai">("messages");
-  return <div className="space-y-4">
-    <div className="flex flex-wrap gap-2">
-      <button type="button" onClick={() => setMode("messages")} className={cn("flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold", mode === "messages" ? "bg-emerald-700 text-white" : "bg-white text-zinc-600")}><MessageCircle className="h-4 w-4" />Messages WhatsApp</button>
-      <button type="button" onClick={() => setMode("whatsapp")} className={cn("flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold", mode === "whatsapp" ? "bg-emerald-600 text-white" : "bg-white text-zinc-600")}><MessageCircle className="h-4 w-4" />Mon WhatsApp (Green API)</button>
-      <button type="button" onClick={() => setMode("ai")} className={cn("rounded-xl border px-4 py-2 text-sm font-semibold", mode === "ai" ? "bg-indigo-900 text-white" : "bg-white text-zinc-600")}>Conversations IA</button>
-    </div>
-    {mode === "messages" ? <MetaWhatsappInbox /> : mode === "whatsapp" ? <WhatsappInbox /> : <AiLiveMonitoringTab />}
-  </div>;
-}
-
-function AiLiveMonitoringTab() {
-  const {data:metaNumbers}=useMetaNumbers();
-  const senderLabel=(id:string|null)=>id ? (metaNumbers?.numbers.find(n=>n.phoneNumberId===id)?.displayPhone || id) : 'Green API';
-  const { toast } = useToast();
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const selectedIdRef = useRef<number | null>(null);
-  const [manualMsg, setManualMsg] = useState("");
-  const [messages, setMessages] = useState<any[]>([]);
-  const [typingConvId, setTypingConvId] = useState<number | null>(null);
-  const [attentionIds, setAttentionIds] = useState<Set<number>>(new Set());
-  const [longChatIds, setLongChatIds] = useState<Set<number>>(new Set());
-  const [unreadIds, setUnreadIds] = useState<Set<number>>(new Set());
-  const [apiKeyMissing, setApiKeyMissing] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
-
-  // Keep ref in sync with state so SSE handlers always read the latest value
-  useEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
-
-  /* ── Request browser notification permission ────────────────── */
-  useEffect(() => {
-    if ("Notification" in window && Notification.permission === "default") {
-      Notification.requestPermission();
-    }
-  }, []);
-
-  /* ── Poll Green API status every 60s — browser notify on disconnect ── */
-  useEffect(() => {
-    let lastStatus: string | null = null;
-    const check = async () => {
-      try {
-        const r = await fetch("/api/automation/whatsapp/green-status", { credentials: "include" });
-        const { status } = await r.json();
-        if (lastStatus === "authorized" && status !== "authorized") {
-          toast({ title: "⚠️ WhatsApp Déconnecté", description: "La connexion WhatsApp a été perdue. Reconnectez depuis l'onglet WhatsApp.", variant: "destructive" });
-          if ("Notification" in window && Notification.permission === "granted") {
-            new Notification("TajerGrow — WhatsApp Déconnecté", {
-              body: "La connexion WhatsApp est perdue. Reconnectez-vous pour continuer.",
-              icon: "/favicon.ico",
-            });
-          }
-        }
-        lastStatus = status;
-      } catch {}
-    };
-    check();
-    const timer = setInterval(check, 60_000);
-    return () => clearInterval(timer);
-  }, []);
-
-  /* ── Poll conversations list ────────────────────────────────── */
-  const { data: conversations = [], refetch: refetchConvs } = useQuery<any[]>({
-    queryKey: ["/api/automation/conversations"],
-    queryFn: () => fetch("/api/automation/conversations", { credentials: "include" }).then(r => r.json()),
-    refetchInterval: 8000,
-  });
-
-  // Sync attention state from server data on load
-  useEffect(() => {
-    if (conversations.length > 0) {
-      const ids = new Set<number>(conversations.filter((c: any) => c.needsAttention).map((c: any) => c.id as number));
-      setAttentionIds(ids);
-    }
-  }, [conversations]);
-
-  /* ── Load messages for selected conversation ────────────────── */
-  const { data: historyMsgs = [] } = useQuery<any[]>({
-    queryKey: ["/api/automation/conversations", selectedId, "messages"],
-    queryFn: () => fetch(`/api/automation/conversations/${selectedId}/messages`, { credentials: "include" }).then(r => r.json()),
-    enabled: !!selectedId,
-  });
-
-  /* ── Load order context (product + stock) for selected conv ─── */
-  const { data: convCtx } = useQuery<any>({
-    queryKey: ["/api/automation/conversations", selectedId, "context"],
-    queryFn: () => fetch(`/api/automation/conversations/${selectedId}/context`, { credentials: "include" }).then(r => r.json()),
-    enabled: !!selectedId,
-    staleTime: 30000,
-  });
-
-  useEffect(() => {
-    if (historyMsgs.length > 0) {
-      setMessages(historyMsgs.map((l: any) => ({ role: l.role, content: l.message, ts: new Date(l.createdAt).getTime() })));
-    }
-  }, [historyMsgs]);
-
-  /* ── Persistent SSE connection ───────────────────────────────
-     Uses selectedIdRef so the connection NEVER closes/reopens
-     when the user switches conversations — zero message gaps.
-  ─────────────────────────────────────────────────────────── */
-  useEffect(() => {
-    let es: EventSource | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-
-    function connect() {
-      es = new EventSource("/api/automation/events", { withCredentials: true });
-
-      es.addEventListener("ai_content_sent", () => {
-        const id=selectedIdRef.current;
-        if(id) queryClient.invalidateQueries({queryKey:["/api/automation/conversations",id,"messages"]});
-      });
-
-      es.addEventListener("new_conversation", (e) => {
-        refetchConvs();
-        // If there's a first message in the event, add it to chat if this conv is selected
-        try {
-          const data = JSON.parse(e.data);
-          if (data?.message && data?.conversation?.id) {
-            const convId = data.conversation.id;
-            // Update conversations list immediately with the new conv
-            queryClient.setQueryData(["/api/automation/conversations"], (old: any) => {
-              if (!Array.isArray(old)) return old;
-              const exists = old.some((c: any) => c.id === convId);
-              if (!exists) return [...old, { ...data.conversation }];
-              return old;
-            });
-            if (convId === selectedIdRef.current) {
-              setMessages(prev => [...prev, { role: data.message.role, content: data.message.content, ts: data.message.ts }]);
-            } else {
-              setUnreadIds(prev => new Set([...prev, convId]));
-            }
-          }
-        } catch (_) {}
-      });
-
-      es.addEventListener("message", (e) => {
-        const data = JSON.parse(e.data);
-        const convId: number = data.conversationId;
-
-        // Instantly update the conv list's lastMessage without waiting for HTTP poll
-        queryClient.setQueryData(["/api/automation/conversations"], (old: any) => {
-          if (!Array.isArray(old)) return old;
-          return old.map((c: any) =>
-            c.id === convId
-              ? { ...c, lastMessage: data.content, updatedAt: new Date().toISOString() }
-              : c
-          );
-        });
-
-        if (convId === selectedIdRef.current) {
-          // ── Add message to open chat view ──
-          setMessages(prev => [...prev, { role: data.role, content: data.content, ts: data.ts }]);
-        } else {
-          // ── Mark conv as having new unread messages (green dot on list) ──
-          setUnreadIds(prev => new Set([...prev, convId]));
-
-          // ── Toast notification for customer messages in non-selected convs ──
-          if (data.role === "user") {
-            const preview = (data.content || "").substring(0, 60);
-            toast({
-              title: "💬 Message client reçu",
-              description: preview || "Nouveau message WhatsApp",
-              duration: 5000,
-            });
-            if ("Notification" in window && Notification.permission === "granted") {
-              new Notification("TajerGrow — Nouveau message", {
-                body: preview || "Un client vous a envoyé un message WhatsApp",
-                icon: "/favicon.ico",
-              });
-            }
-          }
-        }
-      });
-
-      es.addEventListener("confirmed", (e) => {
-        const data = JSON.parse(e.data);
-        refetchConvs();
-        if (data.conversationId === selectedIdRef.current) {
-          setMessages(prev => [...prev, { role: "system", content: "✅ Cette commande a été confirmée automatiquement par l'IA", ts: data.ts }]);
-        }
-      });
-
-      es.addEventListener("cancelled", (e) => {
-        const data = JSON.parse(e.data);
-        refetchConvs();
-        if (data.conversationId === selectedIdRef.current) {
-          setMessages(prev => [...prev, { role: "system", content: "❌ Commande annulée automatiquement par l'IA", ts: data.ts }]);
-        }
-      });
-
-      es.addEventListener("ORDER_STATUS_UPDATED", (e) => {
-        const data = JSON.parse(e.data);
-        // Instantly patch the conversation's displayed status in the sidebar list
-        queryClient.setQueryData(["/api/automation/conversations"], (old: any) => {
-          if (!Array.isArray(old)) return old;
-          return old.map((c: any) =>
-            c.id === data.conversationId ? { ...c, orderStatus: data.status } : c
-          );
-        });
-      });
-
-      es.addEventListener("post_confirm_cancel", (e) => {
-        const data = JSON.parse(e.data);
-        refetchConvs();
-        // Show in-chat system message if this is the active conversation
-        if (data.conversationId === selectedIdRef.current) {
-          setMessages(prev => [...prev, {
-            role: "system",
-            content: "🔴 Le client a annulé cette commande après confirmation — statut changé en Annulé",
-            ts: data.ts ?? Date.now(),
-          }]);
-        }
-        toast({
-          title: "⚠️ Annulation Post-Confirmation",
-          description: data.message || "Un client a annulé sa commande confirmée via WhatsApp",
-          variant: "destructive",
-          duration: 10000,
-        });
-        if ("Notification" in window && Notification.permission === "granted") {
-          new Notification("TajerGrow — Annulation urgente", {
-            body: data.message || "Un client a annulé sa commande confirmée via WhatsApp",
-            icon: "/favicon.ico",
-          });
-        }
-      });
-
-      es.addEventListener("takeover", (e) => {
-        const data = JSON.parse(e.data);
-        refetchConvs();
-        // Update local conv status immediately
-        queryClient.setQueryData(["/api/automation/conversations"], (old: any) => {
-          if (!Array.isArray(old)) return old;
-          return old.map((c: any) =>
-            c.id === data.conversationId
-              ? { ...c, isManual: data.isManual ? 1 : 0, status: data.isManual ? "manual" : "active" }
-              : c
-          );
-        });
-      });
-
-      es.addEventListener("typing", (e) => {
-        const data = JSON.parse(e.data);
-        setTypingConvId(data.conversationId);
-      });
-
-      es.addEventListener("typing_stop", (e) => {
-        const data = JSON.parse(e.data);
-        setTypingConvId((prev) => (prev === data.conversationId ? null : prev));
-      });
-
-      es.addEventListener("ai_error", (e) => {
-        const data = JSON.parse(e.data);
-        setTypingConvId((prev) => (prev === data.conversationId ? null : prev));
-        if (data.isKeyError) {
-          // Show sticky API key warning banner
-          setApiKeyMissing(true);
-          toast({
-            title: "🔑 Clé OpenRouter Invalide",
-            description: "L'IA ne peut pas répondre. Ajoutez une clé valide dans IA Confirmation → Paramètres.",
-            variant: "destructive",
-          });
-        } else {
-          // Always show error toast regardless of selected conv
-          const who = data.customerName || data.customerPhone || "Client";
-          toast({
-            title: "❌ Erreur IA",
-            description: `${who} : ${(data.error || "Erreur inconnue").substring(0, 100)}`,
-            variant: "destructive",
-          });
-        }
-      });
-
-      es.addEventListener("needs_attention", (e) => {
-        const data = JSON.parse(e.data);
-        refetchConvs();
-        if (data.trigger === "AI generation failed") {
-          const who = data.customerName || data.customerPhone || "Client";
-          toast({
-            title: "⚠️ Erreur IA temporaire",
-            description: `${who} — L'IA a rencontré un problème et a envoyé un message de secours.`,
-            duration: 5000,
-          });
-        }
-      });
-
-      es.addEventListener("long_chat", (e) => {
-        const data = JSON.parse(e.data);
-        setLongChatIds(prev => new Set([...prev, data.conversationId]));
-        refetchConvs();
-        toast({
-          title: "🕐 Conversation Longue",
-          description: `${data.messageCount} messages — التدخل مطلوب. Vérifiez si le client est sérieux.`,
-        });
-        if ("Notification" in window && Notification.permission === "granted") {
-          new Notification("TajerGrow — Conversation longue", {
-            body: `${data.customerName || "Client"} : ${data.messageCount} messages sans décision.`,
-            icon: "/favicon.ico",
-          });
-        }
-      });
-
-      es.addEventListener("lead_confirmed", (e) => {
-        const data = JSON.parse(e.data);
-        refetchConvs();
-        toast({
-          title: "🎉 Commande Lead Créée !",
-          description: `${data.customerName || "Lead"} — Commande #${data.orderNumber} confirmée via FB Ads 🎯`,
-        });
-        if ("Notification" in window && Notification.permission === "granted") {
-          new Notification("TajerGrow — Nouveau client via Ads 🎯", {
-            body: `${data.customerName || "Lead"} vient de confirmer sa commande #${data.orderNumber}`,
-            icon: "/favicon.ico",
-          });
-        }
-      });
-
-      es.addEventListener("shipped_notification", (e) => {
-        const data = JSON.parse(e.data);
-        refetchConvs();
-        toast({
-          title: "📦 Notification d'expédition envoyée",
-          description: `${data.customerName || "Client"} — commande #${data.orderId} notifiée sur WhatsApp${data.trackNumber ? ` (suivi: ${data.trackNumber})` : ""}`,
-          duration: 6000,
-        });
-      });
-
-      es.addEventListener("audio_received", (e) => {
-        const data = JSON.parse(e.data);
-        if (data.status === "done" && data.transcription) {
-          if (data.conversationId === selectedIdRef.current) {
-            setMessages(prev => [...prev, {
-              role: "system",
-              content: `🎤 رسالة صوتية: "${data.transcription}"`,
-              ts: data.ts || Date.now(),
-            }]);
-          }
-        } else if (data.status === "failed") {
-          toast({
-            title: "🎤 رسالة صوتية",
-            description: "تعذّر التفريغ — تأكد من إعداد OPENAI_API_KEY",
-            variant: "destructive",
-          });
-        }
-      });
-
-      // Auto-reconnect if the SSE connection drops
-      es.onerror = () => {
-        es?.close();
-        reconnectTimer = setTimeout(connect, 3000);
-      };
-    }
-
-    connect();
-
-    return () => {
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      es?.close();
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  /* ── Scroll to bottom when messages or typing changes ──────── */
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, typingConvId]);
-
-  const selectedConv = conversations.find((c: any) => c.id === selectedId);
-
-  /* ── Mutations ──────────────────────────────────────────────── */
-  const takeoverMutation = useMutation({
-    mutationFn: (isManual: boolean) => fetch(`/api/automation/conversations/${selectedId}/takeover`, {
-      method: "POST", credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isManual }),
-    }).then(r => r.json()),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/automation/conversations"] });
-      // Clear attention flag when admin takes control
-      if (selectedId) setAttentionIds(prev => { const n = new Set(prev); n.delete(selectedId); return n; });
-    },
-  });
-
-  const sendMutation = useMutation({
-    mutationFn: (msg: string) => fetch(`/api/automation/conversations/${selectedId}/send`, {
-      method: "POST", credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: msg }),
-    }).then(r => r.json()),
-    onSuccess: (data, sentMsg) => {
-      // Use the sent message arg (not stale closure) to add to chat immediately
-      setMessages(prev => [...prev, { role: "admin", content: sentMsg, ts: Date.now() }]);
-      setManualMsg("");
-      // If AI was auto-paused, refresh conv list to show "Manuel" status
-      if (data?.autopaused) {
-        queryClient.invalidateQueries({ queryKey: ["/api/automation/conversations"] });
-        toast({ title: "⏸️ IA en pause 10 min", description: "L'IA reprendra automatiquement dans 10 minutes." });
-      }
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
-  });
-
-  const triggerMutation = useMutation({
-    mutationFn: (orderId: number) => fetch(`/api/automation/conversations/trigger/${orderId}`, {
-      method: "POST", credentials: "include",
-    }).then(r => r.json()),
-    onSuccess: (_, orderId) => toast({ title: `IA déclenchée pour commande #${orderId}` }),
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
-  });
-
-  const statusColor = (s: string, needsAttn?: boolean, isLong?: boolean) => {
-    if (needsAttn) return "#ef4444";
-    if (isLong) return "#d97706"; // amber — long conv
-    if (s === "confirmed") return "#22c55e";
-    if (s === "cancelled" || s === "send_failed") return "#ef4444";
-    if (s === "manual") return GOLD;
-    return NAVY;
-  };
-
-  const statusLabel = (s: string, needsAttn?: boolean, isLong?: boolean) => {
-    if (needsAttn) return "Attention 🔴";
-    if (isLong) return "Long 🕐";
-    if (s === "confirmed") return "Confirmé ✅";
-    if (s === "cancelled") return "Annulé ❌";
-    if (s === "send_failed") return "Échec de l’envoi";
-    if (s === "manual") return "Manuel 👤";
-    return "En cours 🤖";
-  };
-
-  const bubbleStyle = (role: string) => {
-    if (role === "user") return { background: "#f0f0f5", alignSelf: "flex-start", borderRadius: "16px 16px 16px 4px", border: "1px solid rgba(30,27,75,0.08)" };
-    if (role === "admin") return { background: `rgba(197,160,89,0.12)`, alignSelf: "flex-end", borderRadius: "16px 16px 4px 16px", border: `1px solid rgba(197,160,89,0.35)` };
-    if (role === "system") return { background: "rgba(30,27,75,0.05)", alignSelf: "center", borderRadius: "12px", border: "1px solid rgba(30,27,75,0.12)" };
-    return { background: `rgba(30,27,75,0.09)`, alignSelf: "flex-end", borderRadius: "16px 16px 4px 16px" };
-  };
-
-  return (
-    <div className="flex flex-col gap-3">
-    {/* ── API Key missing sticky banner ─────────────────────── */}
-    {apiKeyMissing && (
-      <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-red-200 bg-red-50 text-red-800 text-sm font-medium">
-        <div className="flex items-center gap-2">
-          <span className="text-base">🔑</span>
-          <span>L'IA est <b>bloquée</b> — Clé OpenRouter invalide ou sans crédits. Allez dans <b>IA Confirmation → Paramètres</b> et ajoutez une clé valide.</span>
-        </div>
-        <button onClick={() => setApiKeyMissing(false)} className="shrink-0 text-red-400 hover:text-red-600 font-bold text-lg leading-none" aria-label="Fermer">×</button>
-      </div>
-    )}
-    <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-5 h-[calc(100vh-220px)] min-h-[540px]">
-      {/* ── Left: Conversation list ───────────────────────────── */}
-      <div className="bg-white rounded-2xl border border-zinc-100 flex flex-col overflow-hidden">
-        <div className="px-4 py-3 border-b border-zinc-100 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Radio className="w-4 h-4" style={{ color: GOLD }} />
-            <span className="text-sm font-bold text-zinc-700">Conversations IA</span>
-            {attentionIds.size > 0 && (
-              <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-red-500 text-white animate-pulse">
-                {attentionIds.size}
-              </span>
-            )}
-          </div>
-          <button onClick={() => refetchConvs()} className="p-1 rounded-lg hover:bg-zinc-100 transition-colors">
-            <RefreshCw className="w-3.5 h-3.5 text-zinc-400" />
-          </button>
-        </div>
-
-        {conversations.length === 0 ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-2 text-zinc-400 p-4">
-            <MessageCircle className="w-10 h-10 opacity-20" />
-            <p className="text-xs text-center">Aucune conversation IA.<br />Créez une commande avec l'IA activée.</p>
-          </div>
-        ) : (
-          <div className="flex-1 overflow-y-auto divide-y divide-zinc-50">
-            {[...conversations]
-              .sort((a: any, b: any) => {
-                const priority = (c: any) =>
-                  attentionIds.has(c.id) ? 4 :
-                  unreadIds.has(c.id) ? 3 :
-                  longChatIds.has(c.id) ? 2 : 0;
-                const pa = priority(a), pb = priority(b);
-                if (pa !== pb) return pb - pa;
-                return new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime();
-              })
-            .map((conv: any) => {
-              const needsAttn = attentionIds.has(conv.id);
-              const isLong = longChatIds.has(conv.id) && !needsAttn;
-              return (
-              <button
-                key={conv.id}
-                onClick={() => { setSelectedId(conv.id); setMessages([]); setUnreadIds(prev => { const n = new Set(prev); n.delete(conv.id); return n; }); }}
-                className={cn("w-full text-left px-4 py-3 hover:bg-zinc-50 transition-colors",
-                  needsAttn && "bg-red-50 border-l-4 border-red-400",
-                  isLong && "bg-amber-50 border-l-4 border-amber-400"
-                )}
-                style={selectedId === conv.id && !needsAttn && !isLong ? { background: "rgba(30,27,75,0.05)", borderLeft: `3px solid ${NAVY}` } : undefined}
-                data-testid={`conv-item-${conv.id}`}
-              >
-                <div className="flex items-center justify-between mb-1 gap-1">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    {needsAttn ? (
-                      <span className="w-2 h-2 rounded-full bg-red-500 shrink-0 animate-pulse" title="Attention requise" />
-                    ) : isLong ? (
-                      <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0 animate-pulse" title="Conversation longue" />
-                    ) : typingConvId === conv.id ? (
-                      <span className="w-2 h-2 rounded-full shrink-0 animate-pulse" style={{ background: GOLD }} title="IA en train d'écrire..." />
-                    ) : unreadIds.has(conv.id) ? (
-                      <span className="w-2 h-2 rounded-full shrink-0 bg-emerald-500 animate-pulse" title="Nouveau message" />
-                    ) : conv.status === "active" ? (
-                      <span className="w-2 h-2 rounded-full shrink-0" style={{ background: NAVY, opacity: 0.6 }} />
-                    ) : null}
-                    <p className="text-sm font-semibold text-zinc-800 truncate">{conv.customerName || conv.customerPhone}</p>
-                    {unreadIds.has(conv.id) && selectedId !== conv.id && (
-                      <span className="ml-auto shrink-0 w-4 h-4 rounded-full bg-emerald-500 text-white text-[9px] font-black flex items-center justify-center">N</span>
-                    )}
-                  </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full text-white shrink-0"
-                    style={{ background: needsAttn ? "#ef4444" : isLong ? "#d97706" : statusColor(conv.status) }}>
-                    {statusLabel(conv.status, needsAttn, isLong)}
-                  </span>
-                </div>
-                {typingConvId === conv.id ? (
-                  <p className="text-xs font-medium flex items-center gap-1" style={{ color: GOLD }}>
-                    <span className="inline-flex gap-0.5">
-                      <span className="w-1 h-1 rounded-full animate-bounce" style={{ background: GOLD, animationDelay: "0ms" }} />
-                      <span className="w-1 h-1 rounded-full animate-bounce" style={{ background: GOLD, animationDelay: "150ms" }} />
-                      <span className="w-1 h-1 rounded-full animate-bounce" style={{ background: GOLD, animationDelay: "300ms" }} />
-                    </span>
-                    IA en train d'écrire...
-                  </p>
-                ) : (
-                  <p className={cn("text-xs truncate",
-                    isLong ? "text-amber-600 font-medium" :
-                    "text-zinc-400"
-                  )}>
-                    {isLong ? "🕐 Conversation longue en cours" :
-                     conv.lastMessage?.startsWith("[IMAGE] ") ? "📸 صورة المنتج" :
-                     (conv.lastMessage || "...")}
-                  </p>
-                )}
-                <p className="text-[10px] text-zinc-300 mt-0.5">{conv.customerPhone} · {senderLabel(conv.metaPhoneNumberId)}</p>
-              </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* ── Right: Chat window ────────────────────────────────── */}
-      {!selectedConv ? (
-        <div className="bg-white rounded-2xl border border-zinc-100 flex flex-col items-center justify-center gap-3 text-zinc-400">
-          <Eye className="w-10 h-10 opacity-20" />
-          <p className="text-sm">Sélectionnez une conversation pour voir le chat en temps réel</p>
-        </div>
-      ) : (
-        <div className="bg-white rounded-2xl border border-zinc-100 flex flex-col overflow-hidden">
-          {/* Header */}
-          <div className="px-5 py-3 border-b border-zinc-100 flex items-center justify-between">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <p className="text-sm font-bold text-zinc-800">{selectedConv.customerName || selectedConv.customerPhone}</p>
-                {convCtx?.productName && (
-                  <span className="text-[11px] px-2 py-0.5 rounded-full font-medium" style={{ background: "rgba(30,27,75,0.07)", color: NAVY }}>
-                    {convCtx.productName}{convCtx.productVariant ? ` · ${convCtx.productVariant}` : ""}
-                  </span>
-                )}
-                {convCtx?.stockQty !== null && convCtx?.stockQty !== undefined && (
-                  <span
-                    className="text-[11px] px-2 py-0.5 rounded-full font-bold"
-                    style={convCtx.stockQty <= 0
-                      ? { background: "rgba(239,68,68,0.1)", color: "#ef4444" }
-                      : convCtx.stockQty <= 5
-                      ? { background: "rgba(245,158,11,0.1)", color: "#d97706" }
-                      : { background: "rgba(30,27,75,0.07)", color: NAVY }
-                    }
-                  >
-                    {convCtx.stockQty <= 0 ? "⚠️ Stock épuisé" : convCtx.stockQty <= 5 ? `⚡ ${convCtx.stockQty} restants` : `✓ Stock: ${convCtx.stockQty}`}
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-zinc-400 mt-0.5">{selectedConv.customerPhone} · {senderLabel(selectedConv.metaPhoneNumberId)} · Cmd #{selectedConv.orderId}{convCtx?.totalPrice ? ` · ${(convCtx.totalPrice / 100).toFixed(0)} DH` : ""}</p>
-            </div>
-            <div className="flex items-center gap-2">
-              {selectedConv.orderId && (
-                <button
-                  onClick={() => triggerMutation.mutate(selectedConv.orderId)}
-                  disabled={triggerMutation.isPending}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-white transition-opacity hover:opacity-90"
-                  style={{ background: `linear-gradient(135deg, ${NAVY}, #2d2a7a)` }}
-                  data-testid="button-trigger-ai"
-                >
-                  <Play className="w-3 h-3" /> Relancer IA
-                </button>
-              )}
-              {selectedConv.status === "active" || selectedConv.status === "manual" ? (
-                <button
-                  onClick={() => takeoverMutation.mutate(selectedConv.isManual ? false : true)}
-                  disabled={takeoverMutation.isPending}
-                  className={cn("flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all")}
-                  style={selectedConv.isManual
-                    ? { background: "rgba(30,27,75,0.07)", color: NAVY, border: `1px solid rgba(30,27,75,0.2)` }
-                    : { background: `rgba(197,160,89,0.1)`, color: GOLD, border: `1px solid rgba(197,160,89,0.3)` }
-                  }
-                  data-testid="button-takeover"
-                >
-                  {selectedConv.isManual ? <><UserCheck className="w-3 h-3" /> Rendre à l'IA</> : <><UserX className="w-3 h-3" /> Mode Manuel</>}
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          {/* Status banner */}
-          {selectedConv.isManual ? (
-            <div className="px-4 py-2 text-xs font-semibold flex items-center gap-2" style={{ background: `rgba(197,160,89,0.08)`, color: GOLD, borderBottom: `1px solid rgba(197,160,89,0.15)` }}>
-              <UserX className="w-3.5 h-3.5" /> Mode manuel actif — l'IA ne répond plus. Vous contrôlez la conversation.
-            </div>
-          ) : typingConvId === selectedConv.id ? (
-            <div className="px-4 py-2 text-xs font-semibold flex items-center gap-2" style={{ background: "rgba(197,160,89,0.07)", color: GOLD, borderBottom: `1px solid rgba(197,160,89,0.18)` }}>
-              <span className="w-2 h-2 rounded-full animate-pulse shrink-0" style={{ background: GOLD }} />
-              TajerGrow AI — en train de rédiger une réponse en Darija...
-            </div>
-          ) : selectedConv.status === "active" ? (
-            <div className="px-4 py-2 text-xs font-semibold flex items-center gap-2" style={{ background: "rgba(30,27,75,0.04)", color: NAVY, borderBottom: "1px solid rgba(30,27,75,0.1)" }}>
-              <Bot className="w-3.5 h-3.5" /> TajerGrow AI gère cette conversation automatiquement en Darija.
-            </div>
-          ) : null}
-
-          {/* Messages */}
-          <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
-            {messages.length === 0 && (
-              <div className="flex-1 flex items-center justify-center text-zinc-300 text-xs">
-                <Loader2 className="w-4 h-4 animate-spin mr-2" /> Chargement des messages...
-              </div>
-            )}
-            {messages.map((msg, i) => (
-              <div key={i} className="flex flex-col max-w-[78%]" style={{ alignSelf: msg.role === "user" ? "flex-start" : "flex-end" }}>
-                <div className="px-4 py-2.5 text-sm" style={bubbleStyle(msg.role)} dir={msg.role !== "user" ? "rtl" : "ltr"}>
-                  {msg.content?.startsWith("[IMAGE] ") ? (
-                    <div className="flex flex-col gap-1.5">
-                      <img
-                        src={msg.content.replace("[IMAGE] ", "")}
-                        alt="صورة المنتج"
-                        className="w-36 h-36 rounded-xl object-cover border border-white/20"
-                        onError={e => { (e.target as HTMLImageElement).style.display = "none"; }}
-                      />
-                      <span className="text-xs opacity-70">📸 صورة المنتج</span>
-                    </div>
-                  ) : msg.content}
-                </div>
-                <span className="text-[10px] text-zinc-300 mt-0.5 px-1 flex items-center gap-1"
-                  style={{ justifyContent: msg.role === "user" ? "flex-start" : "flex-end" }}
-                >
-                  {msg.role === "user" ? "Client" : msg.role === "admin" ? "Vous" : msg.role === "system" ? "Système" : "IA"}
-                  {msg.role === "assistant" && msg.model && (
-                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-violet-50 text-violet-500 border border-violet-200">
-                      {msg.model === "deepseek/deepseek-chat" ? "DeepSeek" : msg.model === "anthropic/claude-3.5-sonnet" ? "Claude 3.5" : "GPT-4o Mini"}
-                    </span>
-                  )}
-                  {" · "}{new Date(msg.ts || Date.now()).toLocaleTimeString("fr-MA", { hour: "2-digit", minute: "2-digit" })}
-                </span>
-              </div>
-            ))}
-
-            {/* ── AI Typing Bubble ─────────────────────────── */}
-            {typingConvId === selectedId && (
-              <div className="flex flex-col max-w-[60%]" style={{ alignSelf: "flex-end" }}>
-                <div className="px-4 py-3 flex items-center gap-1.5 rounded-2xl rounded-br-sm"
-                  style={{ background: "rgba(197,160,89,0.1)", border: `1px solid rgba(197,160,89,0.25)` }}>
-                  <span className="w-1.5 h-1.5 rounded-full animate-bounce" style={{ background: GOLD, animationDelay: "0ms" }} />
-                  <span className="w-1.5 h-1.5 rounded-full animate-bounce" style={{ background: GOLD, animationDelay: "150ms" }} />
-                  <span className="w-1.5 h-1.5 rounded-full animate-bounce" style={{ background: GOLD, animationDelay: "300ms" }} />
-                  <span className="text-xs font-bold ml-1" style={{ color: GOLD }}>AI</span>
-                </div>
-                <span className="text-[10px] text-zinc-300 mt-0.5 px-1 text-right">en train d'écrire...</span>
-              </div>
-            )}
-
-            <div ref={(el) => { messagesEndRef.current = el; }} />
-          </div>
-
-          {/* Manual message input — always available; auto-pauses AI 10 min if sent during active mode */}
-          {selectedConv.status !== "confirmed" && selectedConv.status !== "cancelled" && (
-            <div className="px-4 py-3 border-t border-zinc-100">
-              <div className="flex gap-2">
-                <input
-                  value={manualMsg}
-                  onChange={e => setManualMsg(e.target.value)}
-                  onKeyDown={e => { if (e.key === "Enter" && manualMsg.trim()) sendMutation.mutate(manualMsg); }}
-                  placeholder={selectedConv.isManual ? "Écrivez votre message (vous contrôlez)..." : "Écrire un message (l'IA sera pausée 10 min)..."}
-                  className="flex-1 rounded-xl border border-zinc-200 px-3 py-2 text-sm focus:outline-none focus:border-zinc-400"
-                  dir="rtl"
-                  data-testid="input-manual-msg"
-                />
-                <button
-                  onClick={() => { if (manualMsg.trim()) sendMutation.mutate(manualMsg); }}
-                  disabled={!manualMsg.trim() || sendMutation.isPending}
-                  className="px-4 py-2 rounded-xl text-white font-bold text-sm transition-opacity hover:opacity-90 disabled:opacity-40"
-                  style={{ background: NAVY }}
-                  data-testid="button-send-manual"
-                >
-                  {sendMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                </button>
-              </div>
-              {!selectedConv.isManual && (
-                <p className="text-[11px] text-zinc-400 mt-1.5 text-center">
-                  Envoyer un message met l'IA en <strong>pause 10 min</strong> automatiquement.
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
     </div>
   );
 }

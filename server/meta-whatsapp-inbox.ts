@@ -8,6 +8,7 @@ import {metaAiAllowed,metaGraph,metaPhone} from './meta-whatsapp-core';
 import {getMetaConnection,metaWindowOpen,sendMetaMessage,type MetaConnection,type MetaOutcome} from './meta-whatsapp-service';
 import {metaAudioUrl,limitedAudioBytes} from './meta-incoming-audio';
 
+const inboxPhone = (column: string) => `regexp_replace(regexp_replace(${column},'[^0-9]','','g'),'^0([0-9]{9})$','212\\1')`;
 const validPhone=(v:unknown):v is string=>typeof v==='string' && /^[1-9]\d{6,14}$/.test(v);
 export const META_INBOX_CHATS_SQL=`
 WITH meta_whatsapp_inbox AS (SELECT * FROM public.meta_whatsapp_inbox WHERE phone_number_id=$4),
@@ -17,11 +18,14 @@ ai_conversations AS (SELECT * FROM public.ai_conversations WHERE meta_phone_numb
 activity AS (
  SELECT phone,max(created_at) AS at FROM meta_whatsapp_inbox WHERE store_id=$1 GROUP BY phone
  UNION ALL SELECT phone,max(created_at) AS at FROM meta_whatsapp_messages WHERE store_id=$1 GROUP BY phone
+ UNION ALL SELECT ${inboxPhone("customer_phone")},coalesce(last_message_at,created_at)::timestamptz
+ FROM ai_conversations WHERE store_id=$1 AND status='send_failed'
 ), recent AS (SELECT phone,max(at) AS at FROM activity GROUP BY phone)
 SELECT r.phone AS id,coalesce(nullif(contact.sender_name,''),nullif(context.customer_name,''),r.phone) AS name,
- r.at AS "lastAt",coalesce(preview.body,'') AS preview,
+ r.at AS "lastAt",coalesce(preview.body,context.failure,'') AS preview,
+ context.failure AS "confirmationError",
  (SELECT count(*)::int FROM meta_whatsapp_inbox i WHERE i.store_id=$1 AND i.phone=r.phone AND i.created_at>coalesce(t.last_read_at,'epoch'::timestamptz)) AS "unreadCount",
- CASE WHEN context.order_id IS NOT NULL AND coalesce(context.source,'')<>'whatsapp' THEN 'order' ELSE 'direct' END AS origin,
+ CASE WHEN context.order_id IS NOT NULL AND lower(trim(coalesce(context.source,'')))<>'whatsapp' THEN 'order' ELSE 'direct' END AS origin,
  context.order_id AS "orderId",context.order_number AS "orderNumber",context.source AS "orderSource",
  t.manual_until>now() AS "manualPaused"
 FROM recent r
@@ -34,13 +38,15 @@ LEFT JOIN LATERAL (
  ) all_messages ORDER BY created_at DESC,key DESC LIMIT 1
 ) preview ON true
 LEFT JOIN LATERAL (
- SELECT c.customer_name,o.id AS order_id,o.order_number,o.source FROM ai_conversations c
- LEFT JOIN orders o ON o.id=c.order_id AND o.store_id=$1
- WHERE c.store_id=$1 AND regexp_replace(regexp_replace(c.customer_phone,'[^0-9]','','g'),'^0','212')=r.phone
+ SELECT c.customer_name,o.id AS order_id,o.order_number,o.source,
+  CASE WHEN c.status='send_failed' THEN coalesce(c.last_message,'La confirmation automatique n’a pas été envoyée.') END AS failure
+ FROM ai_conversations c
+ LEFT JOIN orders o ON o.id=coalesce(c.order_id,c.created_order_id) AND o.store_id=$1
+ WHERE c.store_id=$1 AND ${inboxPhone("c.customer_phone")}=r.phone
  ORDER BY c.id DESC LIMIT 1
 ) context ON true
 WHERE ($2='' OR r.phone ILIKE $3 OR contact.sender_name ILIKE $3 OR context.customer_name ILIKE $3 OR context.order_number ILIKE $3)
-ORDER BY r.at DESC,r.phone LIMIT 300`;
+ORDER BY r.at DESC NULLS LAST,r.phone LIMIT 300`;
 
 export const META_INBOX_MESSAGES_SQL=`WITH meta_whatsapp_inbox AS (SELECT * FROM public.meta_whatsapp_inbox WHERE phone_number_id=$5),
 meta_whatsapp_messages AS (SELECT * FROM public.meta_whatsapp_messages WHERE phone_number_id=$5)
@@ -94,7 +100,9 @@ export function registerMetaInboxRoutes(app:Express,sameOrigin:any) {
    await fn(req,res);
   }catch {res.status(500).json({message:'Impossible de charger la messagerie WhatsApp. Réessayez.'});}
  };
- const existing=async(store:number,phone:string)=>validPhone(phone) && !!(await pool.query(`SELECT 1 FROM meta_whatsapp_inbox WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3 UNION ALL SELECT 1 FROM meta_whatsapp_messages WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3 LIMIT 1`,[store,phone,currentMetaSender(store) || ''])).rowCount;
+ const existing=async(store:number,phone:string)=>validPhone(phone) && !!(await pool.query(`SELECT 1 FROM meta_whatsapp_inbox WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3 UNION ALL SELECT 1 FROM meta_whatsapp_messages WHERE store_id=$1 AND phone=$2 AND phone_number_id=$3
+  UNION ALL SELECT 1 FROM ai_conversations WHERE store_id=$1 AND ${inboxPhone("customer_phone")}=$2
+    AND meta_phone_number_id=$3 AND status='send_failed' LIMIT 1`,[store,phone,currentMetaSender(store) || ''])).rowCount;
  app.get('/api/automation/meta/inbox/chats',requireAuth,route(async(req,res)=>{
   const search=typeof req.query.search==='string'?req.query.search.trim().slice(0,80):'';
   const rows=(await pool.query(META_INBOX_CHATS_SQL,[req.user.storeId,search,`%${search.replace(/[\\%_]/g,'\\$&')}%`,currentMetaSender(req.user.storeId) || ''])).rows;

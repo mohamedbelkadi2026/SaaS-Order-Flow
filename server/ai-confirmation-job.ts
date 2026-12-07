@@ -11,9 +11,8 @@ export async function runAiConfirmationBatch() {
       sql`NOT EXISTS (SELECT 1 FROM ${whatsappAutoSettings}
         WHERE ${whatsappAutoSettings.storeId} = ${aiSettings.storeId}
           AND ${whatsappAutoSettings.aiConfirmation} = false)`,
-      sql`(EXISTS (SELECT 1 FROM meta_whatsapp_connections m WHERE m.store_id=${aiSettings.storeId} AND m.active=true) OR
-        (NOT EXISTS (SELECT 1 FROM meta_whatsapp_connections m WHERE m.store_id=${aiSettings.storeId} AND m.is_default=true) AND
-         trim(coalesce(${aiSettings.greenApiInstanceId}, '')) <> '' AND trim(coalesce(${aiSettings.greenApiApiToken}, '')) <> ''))`,
+      sql`EXISTS (SELECT 1 FROM meta_whatsapp_connections c WHERE c.store_id=${aiSettings.storeId}
+        AND c.active=true AND coalesce(c.ai_enabled,c.is_default)=true)`,
       sql`(trim(coalesce(${aiSettings.openrouterApiKey}, '')) <> '' OR trim(coalesce(${aiSettings.openaiApiKey}, '')) <> '')`,
     ));
   for (const setting of settings) {
@@ -24,9 +23,9 @@ export async function runAiConfirmationBatch() {
       customerName: orders.customerName }).from(orders).where(and(
       eq(orders.storeId, setting.storeId), eq(orders.status, "nouveau"),
       sql`coalesce(${orders.customerPhone}, '') <> ''`,
-      sql`(${metaSender} IS NULL OR EXISTS (SELECT 1 FROM meta_whatsapp_connections c
+      sql`EXISTS (SELECT 1 FROM meta_whatsapp_connections c
         WHERE c.store_id=${orders.storeId} AND c.phone_number_id=${metaSender}
-        AND c.active=true AND coalesce(c.ai_enabled,c.is_default)=true))`,
+        AND c.active=true AND coalesce(c.ai_enabled,c.is_default)=true)`,
       setting.scopeMode === "whatsapp_only" ? sql`lower(trim(coalesce(${orders.source}, ''))) = 'whatsapp'` :
         setting.scopeMode === "non_whatsapp" ? sql`lower(trim(coalesce(${orders.source}, ''))) <> 'whatsapp'` : undefined,
       setting.enabledProductIds?.length ? sql`EXISTS (

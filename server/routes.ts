@@ -5,7 +5,6 @@ import { shippingAccountMatches } from "./services/carriers/account-scope";
 import { saveStockVariants } from "./services/save-stock-variants";
 import { registerMetaWhatsappRoutes } from "./meta-whatsapp-routes";
 import { getMetaConnection } from "./meta-whatsapp-service";
-import { registerWhatsappIncomingRoutes } from "./whatsapp-incoming-routes";
 import { isCalendarDate, validTeamRange } from "@shared/team-period";
 import { isCarrierRefusal } from "@shared/carrier-refusal";
 import { mapExpressRelaisStatus } from "@shared/express-relais-status";
@@ -16,7 +15,6 @@ import type { Server } from "http";
 import { storage } from "./storage";
 import { filterOrdersByDeliveryDate } from "@shared/dashboard-delivery-date";
 import { moroccoToday } from "@shared/morocco-time";
-import { registerGreenApiRoutes } from "./green-api-routes";
 import { registerWhatsappContentRoutes } from "./whatsapp-content-routes";
 import { registerWhatsappMediaRoutes } from "./whatsapp-media-routes";
 import { singleFlight } from "./utils/single-flight";
@@ -19074,15 +19072,17 @@ function ensureHeaders(sheet) {
     } catch (err: any) { res.status(500).json({ message: err.message }); }
   });
 
-  /* ── Retargeting bulk send (uses Baileys, anti-ban queue) ────── */
+  /* ── Retargeting via WhatsApp Cloud API ────── */
   app.post("/api/automation/retargeting/send", requireAuth, async (req: any, res: any) => {
     try {
       const storeId = req.user!.storeId!;
-      const { name, message, targetFilter, recipients, productLink, senderDeviceId, rotationEnabled, rotationDeviceIds } = req.body;
+      const { name, message, targetFilter, recipients, productLink } = req.body;
       // recipients: Array<{ id, phone, name, lastProduct }>
       if (!recipients?.length) return res.status(400).json({ message: "Aucun destinataire sélectionné." });
       if (!message?.trim())   return res.status(400).json({ message: "Message vide." });
 
+      const sender = await getMetaConnection(storeId);
+      if (!sender?.active) return res.status(409).json({ message: "Connectez le numéro WhatsApp officiel par défaut avant de lancer la campagne." });
       const finalMessage = productLink ? `${message}\n\n🔗 ${productLink}` : message;
 
       // Create the campaign record
@@ -19096,8 +19096,6 @@ function ensureHeaders(sheet) {
         totalTargets: recipients.length,
         totalSent: 0,
         totalFailed: 0,
-        senderDeviceId: senderDeviceId ? Number(senderDeviceId) : null,
-        rotationEnabled: rotationEnabled ? 1 : 0,
       });
 
       // Start the background queue
@@ -19107,11 +19105,7 @@ function ensureHeaders(sheet) {
         storeId,
         recipients.map((r: any) => ({ phone: r.phone, name: r.name || "", lastProduct: r.lastProduct || "" })),
         finalMessage,
-        {
-          senderDeviceId: senderDeviceId ? Number(senderDeviceId) : null,
-          rotationEnabled: !!rotationEnabled,
-          rotationDeviceIds: Array.isArray(rotationDeviceIds) ? rotationDeviceIds.map(Number) : [],
-        },
+        sender.phone_number_id,
       );
 
       res.json({ ok: true, campaignId: campaign.id, total: recipients.length });
@@ -19527,7 +19521,6 @@ function ensureHeaders(sheet) {
 
   /* ── AI Settings ──────────────────────────────────────────────── */
   registerMetaWhatsappRoutes(app);
-  registerGreenApiRoutes(app, requireAuth, storage);
   registerWhatsappContentRoutes(app, requireAuth, storage);
   registerWhatsappMediaRoutes(app, requireAuth);
 
@@ -19539,8 +19532,8 @@ function ensureHeaders(sheet) {
       ...base,
       hasOpenRouterKey: !!(settings?.openrouterApiKey),
       hasOpenAiKey: !!(settings?.openaiApiKey),
-      hasGreenApiCreds: !!(settings?.greenApiInstanceId && settings?.greenApiApiToken),
-      hasWhatsAppConnection: await (async () => { const c = await getMetaConnection(req.user!.storeId!); return c ? c.active : !!(settings?.greenApiInstanceId && settings?.greenApiApiToken); })(),
+      hasWhatsAppConnection: (await getMetaConnection(req.user!.storeId!))?.active === true,
+      greenApiInstanceId: undefined,
       greenApiApiToken: undefined,
       openaiApiKey: undefined,
       openrouterApiKey: undefined,
@@ -19549,7 +19542,7 @@ function ensureHeaders(sheet) {
 
   app.put("/api/automation/ai-settings", requireAuth, async (req: any, res: any) => {
     try {
-      const { enabled, systemPrompt, enabledProductIds, openaiApiKey, openrouterApiKey, aiModel, greenApiInstanceId, greenApiApiToken, scopeMode } = req.body;
+      const { enabled, systemPrompt, enabledProductIds, openaiApiKey, openrouterApiKey, aiModel, scopeMode } = req.body;
       if (scopeMode !== undefined && !["all_sources", "whatsapp_only", "non_whatsapp"].includes(scopeMode)) {
         return res.status(400).json({ message: "Source de commandes IA invalide." });
       }
@@ -19566,22 +19559,6 @@ function ensureHeaders(sheet) {
           }
         }
       }
-      if ((greenApiInstanceId !== undefined && typeof greenApiInstanceId !== "string") ||
-          (greenApiApiToken !== undefined && typeof greenApiApiToken !== "string")) {
-        return res.status(400).json({ message: "Identifiants Green API invalides." });
-      }
-      const gaId = greenApiInstanceId?.trim();
-      const gaToken = greenApiApiToken?.trim();
-      if ((gaId && !/^\d{4,20}$/.test(gaId)) || (gaToken && (/\s/.test(gaToken) || gaToken.length > 512))) {
-        return res.status(400).json({ message: "Identifiants Green API invalides." });
-      }
-      if (gaId) {
-        const previous = await storage.getAiSettings(req.user!.storeId!);
-        if ((!gaToken && gaId !== previous?.greenApiInstanceId?.trim()) ||
-            (!gaToken && !previous?.greenApiApiToken)) {
-          return res.status(400).json({ message: "Entrez le API Token de cette instance Green API." });
-        }
-      }
       // Allow explicitly clearing the key by passing empty string
       const oaiKeyToSave = openaiApiKey === "" ? null : (openaiApiKey?.trim() || undefined);
       const orKeyToSave  = openrouterApiKey === "" ? null : (openrouterApiKey?.trim() || undefined);
@@ -19590,14 +19567,11 @@ function ensureHeaders(sheet) {
         const previous = await storage.getAiSettings(req.user!.storeId!);
         const hasOwnAiKey = !!(orKeyToSave !== undefined ? orKeyToSave : previous?.openrouterApiKey) ||
           !!(oaiKeyToSave !== undefined ? oaiKeyToSave : previous?.openaiApiKey);
-        const ownInstance = gaId !== undefined ? gaId : previous?.greenApiInstanceId?.trim();
-        const ownToken = gaToken !== undefined ? gaToken : previous?.greenApiApiToken?.trim();
-        const metaConnection = await getMetaConnection(req.user!.storeId!);
-        const hasWhatsApp = metaConnection ? metaConnection.active : !!(ownInstance && ownToken);
+        const hasWhatsApp = (await getMetaConnection(req.user!.storeId!))?.active === true;
         if (!hasOwnAiKey || !hasWhatsApp) {
-          const editingCredentials = [openaiApiKey, openrouterApiKey, greenApiInstanceId, greenApiApiToken].some(value => value !== undefined);
+          const editingCredentials = [openaiApiKey, openrouterApiKey].some(value => value !== undefined);
           if (!editingCredentials) {
-            return res.status(400).json({ message: "Connectez votre propre WhatsApp et ajoutez votre clé OpenRouter avant d'activer l'IA." });
+            return res.status(400).json({ message: "Connectez votre numéro WhatsApp officiel et ajoutez votre clé OpenRouter avant d'activer l'IA." });
           }
           enabledToSave = 0;
         }
@@ -19608,14 +19582,13 @@ function ensureHeaders(sheet) {
         ...(oaiKeyToSave !== undefined || openaiApiKey === "" ? { openaiApiKey: oaiKeyToSave } : {}),
         ...(orKeyToSave  !== undefined || openrouterApiKey === "" ? { openrouterApiKey: orKeyToSave } : {}),
         ...(aiModel ? { aiModel } : {}),
-        ...(gaId !== undefined ? { greenApiInstanceId: gaId || null } : {}),
-        ...(gaToken !== undefined ? { greenApiApiToken: gaToken || null } : {}),
       });
       res.json({
         ...s,
         hasOpenRouterKey: !!(s.openrouterApiKey),
         hasOpenAiKey: !!(s.openaiApiKey),
-        hasGreenApiCreds: !!(s.greenApiInstanceId && s.greenApiApiToken),
+        hasWhatsAppConnection: (await getMetaConnection(req.user!.storeId!))?.active === true,
+        greenApiInstanceId: undefined,
         greenApiApiToken: undefined,
         openaiApiKey: undefined,
         openrouterApiKey: undefined,
@@ -19775,15 +19748,13 @@ function ensureHeaders(sheet) {
       broadcastToStore(conv.storeId, "message", { conversationId: conv.id, role: "admin", content: message, ts: Date.now() });
       const { sendWhatsAppMessage } = await import("./whatsapp-service");
       const sent = await sendWhatsAppMessage(conv.customerPhone, message, conv.storeId, {manual:true});
-      if (!sent) return res.status(502).json({ message: "Message non envoyé. Vérifiez la connexion Green API de ce magasin." });
+      if (!sent) return res.status(502).json({ message: "Message non envoyé. Vérifiez la connexion WhatsApp officielle de ce magasin." });
       res.json({ success: true, autopaused });
       };
       await (conv.metaPhoneNumberId ? withMetaSender(conv.storeId,conv.metaPhoneNumberId,sendInChannel) : sendInChannel());
     } catch (err: any) { res.status(500).json({ message: err.message }); }
   });
 
-  /* ── WhatsApp incoming webhook (Green API) ────────────────────── */
-  registerWhatsappIncomingRoutes(app);
 
   /* ── Send test WhatsApp message ───────────────────────────────── */
   app.post("/api/automation/whatsapp/send-test", requireAuth, async (req: any, res: any) => {

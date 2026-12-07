@@ -1635,14 +1635,7 @@ app.use((req, res, next) => {
     const heapUsedMB = Math.round(mem.heapUsed / 1024 / 1024);
     const rssM = Math.round(mem.rss / 1024 / 1024);
     console.log(`[Memory] Heap: ${heapUsedMB}MB RSS: ${rssM}MB`);
-    if (heapUsedMB > 400) {
-      console.warn(`[Memory] High memory ${heapUsedMB}MB — clearing WA queue`);
-      if (global.gc) global.gc();
-      try {
-        const { clearQueue } = require('./whatsapp-service');
-        clearQueue?.();
-      } catch {}
-    }
+    if (heapUsedMB > 400 && global.gc) global.gc();
   }, 2 * 60 * 1000);
 
   // ── Daily promotion of "Confirmé Reporté" → "Confirmé" at 06:00 Casablanca ──
