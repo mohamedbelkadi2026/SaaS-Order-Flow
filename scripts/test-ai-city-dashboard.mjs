@@ -56,37 +56,112 @@ test('name-only city cache stays account scoped; no carrier uses only the generi
  }finally{await f.pg.close();}
 });
 async function dashboardFixture(){
- const pg=new PGlite();await pg.exec(`CREATE TABLE orders(id int PRIMARY KEY,store_id int,order_number text,customer_name text,customer_city text,source text,status text,total_price int);
- CREATE TABLE ai_conversations(id int,store_id int,order_id int,created_at timestamp,confirmed_at timestamp,needs_attention int,is_manual int,status text);
+ const pg=new PGlite();await pg.exec(`
+ CREATE TABLE orders(id int PRIMARY KEY, store_id int, order_number text, customer_name text, customer_city text, source text, status text, created_at timestamp);
+ CREATE TABLE ai_conversations(id int, store_id int, order_id int, created_at timestamp, confirmed_at timestamp, needs_attention int, is_manual int, status text, created_order_id int, customer_phone text, meta_phone_number_id text);
  CREATE TABLE ai_logs(store_id int,order_id int,role text);
  CREATE TABLE products(id int PRIMARY KEY,store_id int,name text);
  CREATE TABLE order_items(order_id int,product_id int,raw_product_name text);
+ CREATE TABLE meta_whatsapp_inbox(message_id text PRIMARY KEY,store_id int,phone text,phone_number_id text,created_at timestamptz);
  INSERT INTO products VALUES(10,91,'Wall sander'),(20,92,'Foreign product');
- INSERT INTO orders VALUES(1,91,'WA-1','Own buyer','Agadir','whatsapp','confirme',72900),(2,91,'SITE-2','Manual buyer','Rabat','shopify','confirme',20000),(3,91,'SITE-3','Buyer3','Rabat','shopify','nouveau',10000),(4,92,'SECRET','Foreign','Other','whatsapp','confirme',99999),(5,91,'FAIL','Buyer5','Agadir','shopify','nouveau',100),(6,91,'BOUNDARY','Buyer6','Agadir','manual','nouveau',100);
- INSERT INTO ai_conversations VALUES(1,91,1,'2026-11-29 10:00','2026-11-29 10:10',0,0,'confirmed'),(2,91,1,'2026-11-29 11:00','2026-11-29 11:10',0,0,'confirmed'),(3,91,2,'2026-11-29 10:00',NULL,0,0,'active'),(4,91,3,'2026-11-29 10:00',NULL,1,1,'manual'),(5,92,4,'2026-11-29 10:00','2026-11-29 10:05',0,0,'confirmed'),(6,91,5,'2026-11-29 10:00',NULL,0,0,'send_failed'),(7,91,NULL,'2026-11-29 10:00',NULL,0,0,'active'),(8,91,6,'2026-11-28 23:30',NULL,0,0,'active');
- INSERT INTO ai_logs VALUES(91,1,'assistant'),(91,1,'assistant'),(91,2,'assistant'),(91,3,'assistant'),(92,4,'assistant'),(91,6,'assistant');
- INSERT INTO order_items VALUES(1,10,'Wall sander'),(1,10,'Wall sander'),(2,10,'Wall sander'),(3,10,'Wall sander'),(4,20,'Foreign');`);
+ INSERT INTO orders VALUES
+   (1,91,'WA-1','Own buyer','Agadir','whatsapp','confirme','2026-11-29 10:10'),
+   (2,91,'SITE-2','Manual buyer','Rabat','shopify','confirme','2026-11-29 09:00'),
+   (3,91,'SITE-3','Buyer3','Rabat',' WooCommerce ','annulé fake','2026-11-29 09:00'),
+   (4,92,'SECRET','Foreign','Other','whatsapp','confirme','2026-11-29 09:00'),
+   (5,91,'FAIL','Buyer5','Agadir','youcan','nouveau','2026-11-29 09:00'),
+   (6,91,'BOUNDARY','Buyer6','Agadir','manual','nouveau','2026-11-28 23:30'),
+   (7,91,'SITE-7','Buyer7','Rabat','lightfunnels','nouveau','2026-11-29 09:00'),
+   (8,91,'OUTSIDE','Buyer8','Rabat','woocommerce','nouveau','2026-11-29 23:00'),
+   (9,91,'SITE-9','Buyer9','Rabat','wordpress','confirme','2026-11-29 09:00');
+ INSERT INTO ai_conversations VALUES
+   (1,91,1,'2026-11-29 10:00','2026-11-29 10:10',0,0,'confirmed',NULL,'212612345600','A'),
+   (2,91,NULL,'2026-11-29 10:00','2026-11-29 10:10',0,0,'confirmed',1,'212612345600','A'),
+   (3,91,2,'2026-11-29 10:00',NULL,0,0,'active',NULL,'0612345601','A'),
+   (4,91,3,'2026-11-29 10:00',NULL,0,0,'cancelled',NULL,'212612345602','A'),
+   (5,92,4,'2026-11-29 10:00','2026-11-29 10:05',0,0,'confirmed',NULL,'212612345602','A'),
+   (6,91,5,'2026-11-29 10:00',NULL,0,0,'send_failed',NULL,'212612345603','A'),
+   (7,91,NULL,'2026-11-29 10:00',NULL,0,0,'active',NULL,'212612345604','A'),
+   (8,91,6,'2026-11-29 10:00',NULL,1,1,'manual',NULL,'212612345605','A'),
+   (9,91,9,'2026-11-29 10:00','2026-11-30 10:05',0,0,'confirmed',NULL,'212612345606','A');
+ INSERT INTO ai_logs VALUES(91,1,'assistant'),(91,1,'assistant'),(91,2,'assistant'),(92,4,'assistant'),(91,6,'assistant');
+ INSERT INTO order_items VALUES(1,10,'Wall sander'),(1,10,'Wall sander'),(2,10,'Wall sander'),(3,10,'Wall sander'),(4,20,'Foreign');
+ INSERT INTO meta_whatsapp_inbox VALUES
+   ('first','91','212612345600','A','2026-11-28 23:00+00'),
+   ('site','91','212612345601','A','2026-11-29 10:01+00'),
+   ('before-site','91','212612345601','A','2026-11-29 09:59+00'),
+   ('other-sender','91','212612345601','B','2026-11-29 10:02+00'),
+   ('lead','91','212612345604','A','2026-11-29 10:03+00'),
+   ('other-source','91','212612345605','A','2026-11-29 10:04+00'),
+   ('outside','91','212612345601','A','2026-11-29 23:00+00'),
+   ('different-store','92','212612345602','A','2026-11-29 10:04+00');
+ `);
  // PGlite ships no IANA timezone data. For these November fixtures use Morocco's
  // verified +01:00 offset; production retains Africa/Casablanca for Ramadan/DST.
  assert.ok(dashSource.includes("AT TIME ZONE 'Africa/Casablanca'"));
  const pool={query:async(sql,args)=>({rows:(await pg.query(sql.replaceAll("'Africa/Casablanca'","INTERVAL '+01:00'"),args)).rows})},routes=new Map(),auth=()=>{};
  const api=vm.runInNewContext(clean(dashSource)+';({AI_DASHBOARD_SQL,aiDashboardRange,registerAiDashboardRoutes})',{pool,requireAuth:auth,Date});
  api.registerAiDashboardRoutes({get:(url,...h)=>routes.set(url,h)});
- const get=async(storeId,start='2026-11-29',end=start)=>{let status=200,data;const h=routes.get('/api/automation/ai-dashboard');assert.equal(h[0],auth);await h.at(-1)({user:{storeId},query:{start,end}},{set(){},status(n){status=n;return this;},json(v){data=v;}});return {status,data};};
+ const get=async(storeId,start='2026-11-29',end=start,source=undefined)=>{let status=200,data;const h=routes.get('/api/automation/ai-dashboard');assert.equal(h[0],auth);await h.at(-1)({user:{storeId},query:{start,end,source}},{set(){},status(n){status=n;return this;},json(v){data=v;}});return {status,data};};
  return {pg,api,get};
 }
-test('dashboard deduplicates orders, distinguishes manual confirmation, scopes products and uses Moroccan date boundaries',async()=>{
+test('dashboard counts all received orders once and compares outcomes by order source',async()=>{
  const f=await dashboardFixture();try{
- const {status,data}=await f.get(91);assert.equal(status,200);assert.equal(data.summary.registered,5);assert.equal(data.summary.processed,4);assert.equal(data.summary.confirmed,1);assert.equal(data.summary.rate,25);assert.equal(data.summary.averageMinutes,10);assert.equal(data.summary.attention,1);assert.equal(data.summary.failed,1);
- assert.equal(data.daily.length,1);assert.equal(data.daily[0].processed,4);assert.equal(data.products[0].processed,3);assert.equal(data.products[0].confirmed,1);
- assert.ok(!JSON.stringify(data).includes('SECRET'));assert.ok(!JSON.stringify(data).includes('Foreign'));assert.equal(data.recent.find(r=>r.id===2).confirmedByAi,false);
- const foreign=await f.get(92);assert.equal(foreign.data.summary.confirmed,1);assert.equal(foreign.data.summary.processed,1);
- const empty=await f.get(91,'2026-10-01');assert.equal(empty.data.summary.processed,0);assert.equal(empty.data.summary.rate,null);assert.equal(empty.data.recent.length,0);
+   const {status,data}=await f.get(91);
+   assert.equal(status,200);
+   assert.equal(data.summary.received,7);
+   assert.equal(data.summary.processed,5);
+   assert.equal(data.summary.confirmed,2);
+   assert.equal(data.summary.rate,28.6);
+   assert.equal(data.summary.aiCancelled,1);
+   assert.equal(data.summary.cancelled,1);
+   assert.equal(data.summary.attention,1);
+   assert.equal(data.summary.failed,1);
+   assert.equal(data.daily[0].received,7);
+   assert.equal(data.products[0].received,3);
+   assert.equal(data.products[0].confirmed,1);
+   assert.ok(!JSON.stringify(data).includes('SECRET'));
+   assert.ok(!JSON.stringify(data).includes('Foreign'));
+   assert.equal(data.recent.find(r=>r.id===2).confirmedByAi,false);
+   assert.equal(data.recent.find(r=>r.id===7).processed,false);
+   assert.equal((await f.get(92)).data.summary.confirmed,1);
+
+   const site=(await f.get(91,'2026-11-29','2026-11-29','site')).data;
+   assert.equal(site.summary.received,5);
+   assert.equal(site.summary.confirmed,1);
+   assert.equal(site.summary.rate,20);
+   assert.equal(site.summary.cancelled,1);
+   assert.equal(site.daily[0].received,5);
+   assert.ok(site.recent.every(r=>r.channel==='site'));
+
+   const direct=(await f.get(91,'2026-11-29','2026-11-29','direct')).data;
+   assert.equal(direct.summary.received,1);
+   assert.equal(direct.summary.confirmed,1);
+   assert.equal(direct.summary.rate,100);
+   assert.equal(direct.summary.averageMinutes,10);
+
+   const empty=(await f.get(91,'2026-10-01')).data;
+   assert.equal(empty.summary.received,0);
+   assert.equal(empty.summary.rate,null);
+   assert.equal(empty.recent.length,0);
+ }finally{await f.pg.close();}
+});
+test('received WhatsApp messages use their own date, account, number and prior order context',async()=>{
+ const f=await dashboardFixture();try{
+   const all=(await f.get(91)).data;
+   assert.equal(all.summary.messages,6);
+   assert.equal(all.sources.find(row=>row.name==='site').messages,1);
+   assert.equal(all.sources.find(row=>row.name==='direct').messages,4);
+   assert.equal(all.sources.find(row=>row.name==='other').messages,1);
+   const site=(await f.get(91,'2026-11-29','2026-11-29','site')).data;
+   assert.equal(site.summary.messages,1);
+   assert.equal((await f.get(92)).data.summary.messages,1);
  }finally{await f.pg.close();}
 });
 test('dashboard rejects foreign store spoofing, invalid and excessively broad date ranges',async()=>{
  const f=await dashboardFixture();try{
  for(const [a,b]of [['2026-02-30','2026-03-01'],['2026-11-30','2026-11-01'],['2020-01-01','2026-11-29'],['bad','2026-11-29']])assert.equal((await f.get(91,a,b)).status,400);
+ assert.equal((await f.get(91,'2026-11-29','2026-11-29','invalid')).status,400);
  assert.equal((await f.get(undefined)).status,403);assert.equal((await f.get(0)).status,403);
  }finally{await f.pg.close();}
 });

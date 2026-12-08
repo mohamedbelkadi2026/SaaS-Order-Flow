@@ -1,53 +1,259 @@
-import {useEffect,useState} from 'react';
-import {useQuery,useQueryClient} from '@tanstack/react-query';
-import {Area,AreaChart,CartesianGrid,Legend,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts';
-import {Bot,CheckCircle2,Clock,AlertCircle,RefreshCw,TrendingUp,MessageCircle,XCircle} from 'lucide-react';
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { AlertCircle, Bot, CheckCircle2, Clock, MessageCircle, Package, RefreshCw, TrendingUp, XCircle } from "lucide-react";
 
-type Count={name:string;processed:number;confirmed:number};
-type Data={summary:{registered:number;processed:number;confirmed:number;ongoing:number;attention:number;failed:number;cancelled:number;rate:number|null;averageMinutes:number|null};daily:{date:string;processed:number;confirmed:number}[];sources:Count[];products:Count[];recent:{id:number;orderNumber:string;name:string;city:string;source:string;status:string;started:string;confirmedByAi:boolean;attention:boolean;failed:boolean;cancelled:boolean;processed:boolean}[]};
-const today=()=>{const parts=new Intl.DateTimeFormat('en',{timeZone:'Africa/Casablanca',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());return ['year','month','day'].map(k=>parts.find(p=>p.type===k)?.value).join('-');};
-const previous=(end:string,days:number)=>{const d=new Date(end+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-days+1);return d.toISOString().slice(0,10);};
-const n=(v:number)=>v.toLocaleString('fr-MA');
-export default function AiConfirmationDashboard(){
- const qc=useQueryClient(),[range,setRange]=useState(()=>({start:previous(today(),30),end:today()}));
- const [start,setStart]=useState(range.start),[end,setEnd]=useState(range.end),[error,setError]=useState('');
- const query=useQuery<Data>({queryKey:['/api/automation/ai-dashboard',range.start,range.end],queryFn:async()=>{
-  const res=await fetch(`/api/automation/ai-dashboard?start=${range.start}&end=${range.end}`,{credentials:'include'}),data=await res.json();
-  if(!res.ok)throw Error(data.message || 'Statistiques indisponibles.');return data;
- },refetchInterval:30000});
- const refresh=()=>qc.invalidateQueries({queryKey:['/api/automation/ai-dashboard']});
- useEffect(()=>{const sse=new EventSource('/api/automation/events',{withCredentials:true});
-  for(const event of ['new_conversation','confirmed','cancelled','needs_attention','ORDER_STATUS_UPDATED','ai_error'])sse.addEventListener(event,()=>refresh());
-  return()=>sse.close();
- },[]);
- const apply=(a:string,b:string)=>{const days=(Date.parse(b)-Date.parse(a))/86400000;if(!a||!b||!Number.isFinite(days)||days<0||days>=366){setError('Choisissez une période de 366 jours maximum, avec la date de début avant la date de fin.');return;}setError('');setRange({start:a,end:b});};
- const preset=(days:number)=>{const b=today(),a=previous(b,days);setStart(a);setEnd(b);apply(a,b);};
- const summary=query.data?.summary;
- const cards=summary?[
-  {label:'Commandes traitées',value:n(summary.processed),hint:'Au moins une réponse IA enregistrée, ou une confirmation IA vérifiée.',Icon:Bot,color:'text-indigo-700'},
-  {label:'Confirmées par l’IA',value:n(summary.confirmed),hint:'Confirmation horodatée par l’IA, une fois par commande.',Icon:CheckCircle2,color:'text-emerald-700'},
-  {label:'Taux de confirmation',value:summary.rate==null?'—':`${summary.rate} %`,hint:'Confirmées par l’IA / commandes traitées de cette période.',Icon:TrendingUp,color:'text-emerald-700'},
-  {label:'En cours',value:n(summary.ongoing),hint:'Traitées, sans confirmation, annulation, échec ou attention signalée.',Icon:MessageCircle,color:'text-blue-700'},
-  {label:'À reprendre',value:n(summary.attention),hint:'Dernière conversation signalée ou prise en charge manuellement.',Icon:AlertCircle,color:'text-amber-700'},
-  {label:'Échecs d’envoi',value:n(summary.failed),hint:'Dernière conversation en échec. Une relance réussie remplace cet état.',Icon:XCircle,color:'text-red-600'},
-  {label:'Annulées',value:n(summary.cancelled),hint:'État courant annulé de la commande ou de sa dernière conversation.',Icon:XCircle,color:'text-zinc-600'},
-  {label:'Délai moyen',value:summary.averageMinutes==null?'—':`${n(Number(summary.averageMinutes))} min`,hint:'Du début de la prise en charge à la première confirmation IA.',Icon:Clock,color:'text-indigo-700'},
- ]:[];
- const compare=(title:string,rows:Count[])=><section className="rounded-2xl border bg-white p-5"><h3 className="mb-4 font-bold text-zinc-800">{title}</h3>{!rows.length?<p className="py-6 text-sm text-zinc-500">Aucune commande sur cette période.</p>:<div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-xs text-zinc-500"><th className="pb-3 text-left">{title.includes('source')?'Source':'Produit'}</th><th className="pb-3 text-right">Traitées</th><th className="pb-3 text-right">Confirmées IA</th><th className="pb-3 text-right">Taux</th></tr></thead><tbody>{rows.map(row=><tr key={row.name} className="border-b last:border-0"><td dir="auto" className="max-w-64 py-3 pr-3">{row.name}</td><td className="text-right">{n(row.processed)}</td><td className="text-right font-semibold text-emerald-700">{n(row.confirmed)}</td><td className="text-right text-zinc-500">{row.processed?`${Math.round(row.confirmed/row.processed*100)} %`:'—'}</td></tr>)}</tbody></table></div>}</section>;
- return <div className="space-y-5">
-  <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-bold text-zinc-900">Dashboard Confirmation IA</h2><p className="mt-1 text-sm text-zinc-500">Suivez les commandes prises en charge et les confirmations de votre assistant.</p></div><button type="button" onClick={refresh} aria-label="Actualiser les statistiques IA" className="rounded-xl border bg-white p-3"><RefreshCw className={`h-4 w-4 ${query.isFetching?'animate-spin':''}`}/></button></div>
-  <section className="space-y-3 rounded-2xl border bg-white p-4"><div className="flex flex-wrap gap-2">{[[1,'Aujourd’hui'],[7,'7 jours'],[30,'30 jours']] .map(([days,label])=><button type="button" key={String(days)} onClick={()=>preset(Number(days))} className="rounded-lg border px-3 py-2 text-xs font-semibold hover:bg-indigo-50">{label}</button>)}</div>
-   <form className="flex flex-wrap items-end gap-3" onSubmit={e=>{e.preventDefault();apply(start,end);}}><label className="space-y-1 text-xs text-zinc-600"><span className="block">Du</span><input aria-label="Début des statistiques IA" type="date" value={start} onChange={e=>setStart(e.target.value)} className="rounded-lg border p-2 text-sm" required/></label><label className="space-y-1 text-xs text-zinc-600"><span className="block">Au</span><input aria-label="Fin des statistiques IA" type="date" value={end} onChange={e=>setEnd(e.target.value)} className="rounded-lg border p-2 text-sm" required/></label><button type="submit" className="rounded-lg bg-indigo-900 px-4 py-2 text-sm font-semibold text-white">Appliquer</button></form>
-   <p className="text-xs text-zinc-500">Période selon la première prise en charge IA de chaque commande · Heure du Maroc. Les confirmations sont comptées parmi ces mêmes commandes, même si elles ont eu lieu plus tard.</p>{error&&<p role="alert" className="text-sm text-red-600">{error}</p>}
-  </section>
-  {query.isError&&<p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{query.error.message}</p>}
-  {query.isLoading&&<p role="status" className="rounded-xl bg-white p-8 text-center text-zinc-500">Chargement des statistiques IA…</p>}
-  {query.data&&<>
-   <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{cards.map(({label,value,hint,Icon,color})=><article key={label} className="rounded-2xl border bg-white p-4" title={hint}><div className="mb-3 flex items-center justify-between gap-2"><span className="text-xs font-semibold text-zinc-500">{label}</span><Icon className={`h-5 w-5 shrink-0 ${color}`}/></div><p className={`text-2xl font-bold ${color}`}>{value}</p><p className="mt-2 text-[11px] leading-relaxed text-zinc-400">{hint}</p></article>)}</div>
-   <p className="text-xs text-zinc-500">{n(query.data.summary.registered)} commandes avec une conversation IA sur cette période. Les messages personnels sans commande sont exclus. Un statut « Confirmé » appliqué manuellement ne compte pas comme une confirmation IA. Les annulations et alertes peuvent concerner une commande déjà confirmée auparavant.</p>
-   <section className="rounded-2xl border bg-white p-5"><h3 className="font-bold text-zinc-800">Évolution des prises en charge</h3><p className="mt-1 text-xs text-zinc-500">Chaque commande est comptée une seule fois, même après plusieurs échanges.</p><div className="mt-5 h-72" role="img" aria-label="Commandes traitées et confirmées par l’IA, par date de première prise en charge"><ResponsiveContainer width="100%" height="100%"><AreaChart data={query.data.daily}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="date" tickFormatter={v=>String(v).slice(5)} minTickGap={24} tick={{fontSize:11}}/><YAxis allowDecimals={false} width={35} tick={{fontSize:11}}/><Tooltip/><Legend/><Area type="monotone" dataKey="processed" name="Traitées" stroke="#4338ca" fill="#e0e7ff"/><Area type="monotone" dataKey="confirmed" name="Confirmées IA" stroke="#059669" fill="#d1fae5"/></AreaChart></ResponsiveContainer></div></section>
-   <div className="grid gap-4 lg:grid-cols-2">{compare('Résultats par source',query.data.sources)}{compare('Top 10 produits',query.data.products)}</div>
-   <section className="rounded-2xl border bg-white p-5"><h3 className="mb-4 font-bold text-zinc-800">Dernières commandes prises en charge</h3>{!query.data.recent.length?<p className="py-6 text-sm text-zinc-500">Aucune commande IA sur cette période.</p>:<div className="overflow-x-auto"><table className="w-full min-w-[620px] text-sm"><thead><tr className="border-b text-left text-xs text-zinc-500"><th className="pb-3">Commande</th><th>Client / ville</th><th>Source</th><th>Statut commande</th><th>Suivi IA</th></tr></thead><tbody>{query.data.recent.map(row=><tr key={row.id} className="border-b last:border-0"><td className="py-3"><span className="font-semibold text-indigo-700">{row.orderNumber}</span></td><td><p dir="auto">{row.name}</p><p className="text-xs text-zinc-400">{row.city || 'Ville à compléter'}</p></td><td className="text-xs">{row.source}</td><td className="text-xs">{row.status}</td><td><span className={`rounded-full px-2 py-1 text-xs ${row.confirmedByAi?'bg-emerald-50 text-emerald-700':row.attention||row.failed?'bg-amber-50 text-amber-800':'bg-indigo-50 text-indigo-700'}`}>{row.confirmedByAi?'Confirmée IA':row.failed?'Échec':row.attention?'À reprendre':row.cancelled?'Annulée':row.processed?'En cours':'En attente'}</span></td></tr>)}</tbody></table></div>}</section>
-  </>}
- </div>;
+const channels = {
+  all: "Toutes les sources",
+  site: "Commandes site",
+  direct: "WhatsApp direct",
+  other: "Autres sources",
+};
+
+type Channel = Exclude<keyof typeof channels, "all">;
+type Count = { name: string; received: number; confirmed: number };
+type Source = Omit<Count, "name"> & {
+  name: Channel; messages: number; processed: number; cancelled: number; aiCancelled: number;
+};
+type Data = {
+  summary: Omit<Source, "name"> & {
+    ongoing: number; attention: number; failed: number; rate: number | null; averageMinutes: number | null;
+  };
+  daily: { date: string; received: number; confirmed: number }[];
+  sources: Source[];
+  products: Count[];
+  recent: {
+    id: number; orderNumber: string; name: string; city: string; source: string; channel: Channel; status: string;
+    confirmedByAi: boolean; attention: boolean; failed: boolean; cancelled: boolean; processed: boolean;
+  }[];
+};
+
+const endpoint = "/api/automation/ai-dashboard";
+const today = () => new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Africa/Casablanca", year: "numeric", month: "2-digit", day: "2-digit",
+}).format(new Date());
+const presetRange = (days: number) => {
+  const end = today();
+  const start = new Date(end + "T12:00:00Z");
+  start.setUTCDate(start.getUTCDate() - days + 1);
+  return { start: start.toISOString().slice(0, 10), end };
+};
+const number = new Intl.NumberFormat("fr-MA", { maximumFractionDigits: 1 });
+const percent = new Intl.NumberFormat("fr-MA", { style: "percent", maximumFractionDigits: 1 });
+const rate = (confirmed: number, received: number) => received ? percent.format(confirmed / received) : "—";
+const controlClass = "rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-800";
+
+export default function AiConfirmationDashboard() {
+  const [range, setRange] = useState(() => presetRange(30));
+  const [draft, setDraft] = useState(range);
+  const [source, setSource] = useState<keyof typeof channels>("all");
+  const [rangeError, setRangeError] = useState("");
+  const query = useQuery<Data>({
+    queryKey: [endpoint, range.start, range.end, source],
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ ...range, source });
+      const res = await fetch(`${endpoint}?${params}`, { credentials: "include", signal });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Statistiques indisponibles.");
+      return data;
+    },
+    refetchInterval: 30_000,
+  });
+
+  const applyRange = () => {
+    const days = (Date.parse(draft.end) - Date.parse(draft.start)) / 86_400_000;
+    if (!Number.isFinite(days) || days < 0 || days >= 366) {
+      setRangeError("Sélectionnez une période valide de 366 jours maximum.");
+      return;
+    }
+    setRangeError("");
+    setRange(draft);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-xl font-bold text-zinc-900">Dashboard Confirmation IA</h2>
+        <button type="button" onClick={() => query.refetch()} aria-label="Actualiser les statistiques IA"
+          className="rounded-xl border bg-white p-3 text-indigo-900 hover:bg-indigo-50">
+          <RefreshCw className={`h-4 w-4 ${query.isFetching ? "animate-spin" : ""}`} />
+        </button>
+      </div>
+      <section className="space-y-4 rounded-2xl border bg-white p-4 sm:p-5" aria-label="Filtres des statistiques IA">
+        <div className="flex flex-wrap gap-2">
+          {[[1, "Aujourd’hui"], [7, "7 jours"], [30, "30 jours"]].map(([days, label]) => (
+            <button type="button" key={label} onClick={() => {
+              const next = presetRange(Number(days));
+              setRangeError("");
+              setRange(next);
+              setDraft(next);
+            }} className="rounded-lg border px-3 py-2 text-xs font-semibold hover:bg-indigo-50">{label}</button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-end gap-4">
+          <label className="grid gap-1 text-xs font-medium text-zinc-600">
+            Source
+            <select value={source} onChange={e => setSource(e.target.value as keyof typeof channels)} className={controlClass}>
+              {Object.entries(channels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>
+          <form className="flex flex-wrap items-end gap-3" onSubmit={e => { e.preventDefault(); applyRange(); }}>
+            <label className="grid gap-1 text-xs font-medium text-zinc-600">
+              Du
+              <input type="date" value={draft.start} onChange={e => setDraft({ ...draft, start: e.target.value })}
+                className={controlClass} required />
+            </label>
+            <label className="grid gap-1 text-xs font-medium text-zinc-600">
+              Au
+              <input type="date" value={draft.end} onChange={e => setDraft({ ...draft, end: e.target.value })}
+                className={controlClass} required />
+            </label>
+            <button type="submit" className="rounded-lg bg-indigo-900 px-4 py-2 text-sm font-semibold text-white">Appliquer</button>
+          </form>
+        </div>
+        <p className="text-xs text-zinc-600">
+          Heure du Maroc. Les commandes sont comptées à leur date de création et leurs résultats se mettent à jour ensuite.
+          Un message sans commande associée au moment de sa réception compte dans WhatsApp direct.
+        </p>
+        {rangeError && <p role="alert" className="text-sm text-red-700">{rangeError}</p>}
+      </section>
+      {query.isError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{query.error.message}</p>}
+      {query.isLoading && <p role="status" className="rounded-xl bg-white p-8 text-center text-zinc-600">Chargement des statistiques IA…</p>}
+      {query.data && <DashboardResults data={query.data} source={source} />}
+    </div>
+  );
+}
+
+function DashboardResults({ data, source }: { data: Data; source: keyof typeof channels }) {
+  const s = data.summary;
+  const cards = [
+    { label: "Messages reçus", value: number.format(s.messages), Icon: MessageCircle, color: "text-indigo-700" },
+    { label: "Commandes reçues", value: number.format(s.received), Icon: Package, color: "text-indigo-700" },
+    { label: "Confirmées par l’IA", value: number.format(s.confirmed), Icon: CheckCircle2, color: "text-emerald-700" },
+    { label: "Taux de confirmation IA", value: rate(s.confirmed, s.received), Icon: TrendingUp, color: "text-emerald-700",
+      detail: `${s.confirmed} sur ${s.received} commandes reçues` },
+    { label: "Commandes annulées", value: number.format(s.cancelled), Icon: XCircle, color: "text-red-700",
+      detail: `Dont ${number.format(s.aiCancelled)} via l’IA` },
+    { label: "Traitées par l’IA", value: number.format(s.processed), Icon: Bot, color: "text-indigo-700",
+      detail: `Dont ${number.format(s.ongoing)} en cours` },
+    { label: "À reprendre", value: number.format(s.attention), Icon: AlertCircle, color: "text-amber-700",
+      detail: `${number.format(s.failed)} échec(s) d’envoi` },
+    { label: "Délai moyen de confirmation", value: s.averageMinutes == null ? "—" : `${number.format(s.averageMinutes)} min`,
+      Icon: Clock, color: "text-indigo-700", detail: "Depuis la prise en charge IA" },
+  ];
+  const sources = data.sources.filter(row => source === "all" || row.name === source);
+
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {cards.map(({ label, value, Icon, color, detail }) => (
+          <article key={label} className="rounded-2xl border bg-white p-4">
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <h3 className="text-xs font-semibold text-zinc-600">{label}</h3>
+              <Icon aria-hidden="true" className={`h-5 w-5 shrink-0 ${color}`} />
+            </div>
+            <p className={`text-2xl font-bold tabular-nums ${color}`}>{value}</p>
+            {detail && <p className="mt-2 text-xs text-zinc-600">{detail}</p>}
+          </article>
+        ))}
+      </div>
+      <section className="rounded-2xl border bg-white p-4 sm:p-5">
+        <h3 className="mb-3 font-bold text-zinc-800">Résultats par source</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[620px] text-sm tabular-nums">
+            <thead><tr className="border-b text-right text-xs text-zinc-600">
+              <th scope="col" className="py-3 text-left">Source</th>
+              <th scope="col">Messages reçus</th>
+              <th scope="col">Commandes reçues</th>
+              <th scope="col">Confirmées IA</th>
+              <th scope="col">Annulées</th>
+              <th scope="col">Taux IA</th>
+            </tr></thead>
+            <tbody>{sources.map(row => (
+              <tr key={row.name} className="border-b text-right last:border-0">
+                <th scope="row" className="py-3 pr-3 text-left font-medium">{channels[row.name]}</th>
+                <td>{number.format(row.messages)}</td>
+                <td>{number.format(row.received)}</td>
+                <td className="font-semibold text-emerald-700">{number.format(row.confirmed)}</td>
+                <td>{number.format(row.cancelled)}</td>
+                <td className="font-semibold">{rate(row.confirmed, row.received)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {!sources.length && <p className="py-4 text-sm text-zinc-600">Aucune activité pour cette source.</p>}
+        </div>
+        <p className="mt-3 text-xs text-zinc-600">
+          Le taux est calculé sur toutes les commandes reçues. Une commande confirmée par l’IA puis annulée figure dans les deux compteurs.
+        </p>
+      </section>
+      <section className="rounded-2xl border bg-white p-4 sm:p-5">
+        <h3 className="mb-4 font-bold text-zinc-800">Commandes reçues et confirmées par l’IA</h3>
+        {s.received ? (
+          <div className="h-64" role="img" aria-label="Commandes reçues et confirmées par l’IA par jour">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={data.daily}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="date" tickFormatter={v => String(v).slice(5)} minTickGap={24} tick={{ fontSize: 11 }} />
+                <YAxis allowDecimals={false} width={35} tick={{ fontSize: 11 }} />
+                <Tooltip />
+                <Legend />
+                <Area type="monotone" dataKey="received" name="Reçues" stroke="#4338ca" fill="#e0e7ff" />
+                <Area type="monotone" dataKey="confirmed" name="Confirmées IA" stroke="#059669" fill="#d1fae5" />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        ) : <p className="text-sm text-zinc-600">Aucune commande sur cette période.</p>}
+      </section>
+      {data.products.length > 0 && (
+        <section className="rounded-2xl border bg-white p-4 sm:p-5">
+          <h3 className="mb-3 font-bold text-zinc-800">Top 10 produits</h3>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[360px] text-sm tabular-nums">
+              <thead><tr className="border-b text-right text-xs text-zinc-600">
+                <th scope="col" className="py-3 text-left">Produit</th>
+                <th scope="col">Reçues</th><th scope="col">Confirmées IA</th><th scope="col">Taux IA</th>
+              </tr></thead>
+              <tbody>{data.products.map(row => (
+                <tr key={row.name} className="border-b text-right last:border-0">
+                  <th scope="row" dir="auto" className="py-3 pr-3 text-left font-medium">{row.name}</th>
+                  <td>{number.format(row.received)}</td>
+                  <td>{number.format(row.confirmed)}</td>
+                  <td>{rate(row.confirmed, row.received)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </section>
+      )}
+      {data.recent.length > 0 && (
+        <section className="rounded-2xl border bg-white p-4 sm:p-5">
+          <h3 className="mb-3 font-bold text-zinc-800">Dernières commandes</h3>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[620px] text-left text-sm">
+              <thead><tr className="border-b text-xs text-zinc-600">
+                <th scope="col" className="py-3">Commande</th><th scope="col">Client / ville</th>
+                <th scope="col">Source</th><th scope="col">Statut commande</th><th scope="col">Suivi IA</th>
+              </tr></thead>
+              <tbody>{data.recent.map(row => {
+                let followUp = row.processed ? "En cours" : "Aucune réponse IA";
+                if (row.failed) followUp = "Échec d’envoi";
+                if (row.attention) followUp = "À reprendre";
+                if (row.confirmedByAi) followUp = "Confirmée IA";
+                if (row.cancelled) followUp = row.confirmedByAi ? "Confirmée IA puis annulée" : "Annulée";
+                return (
+                  <tr key={row.id} className="border-b last:border-0">
+                    <th scope="row" className="py-3 pr-2 font-semibold text-indigo-700">{row.orderNumber}</th>
+                    <td><p dir="auto">{row.name}</p><p className="text-xs text-zinc-600">{row.city}</p></td>
+                    <td className="text-xs">{channels[row.channel]}{row.channel === "site" && row.source && <p>{row.source}</p>}</td>
+                    <td className="text-xs">{row.status}</td>
+                    <td className="text-xs font-medium">{followUp}</td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </>
+  );
 }

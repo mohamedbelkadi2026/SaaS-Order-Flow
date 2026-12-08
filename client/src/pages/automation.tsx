@@ -1,3 +1,4 @@
+import AiConfirmationDashboard from "@/components/ai-confirmation-dashboard";
 import MetaWhatsappInbox from '@/components/meta-whatsapp-inbox';
 import MetaWhatsappConnection from "@/components/meta-whatsapp-connection";
 import { useState, useEffect, useRef } from "react";
@@ -18,7 +19,7 @@ const DEFAULT_SYSTEM_PROMPT = `أنت وكيل خدمة عملاء محترف م
 والإجابة على أسئلتهم بشكل طبيعي.
 إذا أكد الزبون طلبه، أخبره أن الطلب في الطريق إليه.`;
 
-type Tab = "messages" | "retargeting" | "whatsapp" | "waProducts";
+type Tab = "dashboard" | "messages" | "retargeting" | "whatsapp" | "waProducts";
 
 /* ── Pill tabs ─────────────────────────────────────────────────── */
 function TabPill({ active, onClick, icon, label }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string }) {
@@ -92,8 +93,8 @@ export default function AutomationPage() {
               <p className="text-white/50 text-xs hidden sm:block">Marketing intelligent · Confirmation automatique · WhatsApp</p>
             </div>
           </div>
-          {/* Mobile: 2×2 grid — Desktop: single horizontal row */}
           <div className="grid grid-cols-2 gap-2 mt-4 sm:flex sm:flex-row sm:flex-wrap sm:gap-2 sm:mt-5">
+            <TabPill active={tab === "dashboard"} onClick={() => setTab("dashboard")} icon={<BarChart3 className="w-4 h-4" />} label="Dashboard IA" />
             <TabPill active={tab === "messages"} onClick={() => setTab("messages")} icon={<MessageCircle className="w-4 h-4" />} label="Messages WhatsApp" />
             <TabPill active={tab === "retargeting"} onClick={() => setTab("retargeting")} icon={<Megaphone className="w-4 h-4" />} label="Retargeting" />
             <TabPill active={tab === "whatsapp"} onClick={() => setTab("whatsapp")} icon={<Wifi className="w-4 h-4" />} label="Connexion WhatsApp" />
@@ -103,6 +104,7 @@ export default function AutomationPage() {
       </div>
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6">
+        {tab === "dashboard" && <AiConfirmationDashboard />}
         {tab === "retargeting" && <RetargetingTab />}
         {tab === "whatsapp" && <WhatsappTab />}
         {tab === "waProducts" && <WhatsappProductsTab />}
