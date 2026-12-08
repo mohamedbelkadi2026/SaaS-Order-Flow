@@ -161,8 +161,8 @@ export async function handleOrderChange(database: any, storeId: number, conversa
       fields.name ||= conv.collectedName || null;
       fields.phone ||= conv.collectedPhone || null;
       if(city && cityKey(city)!==cityKey(fields.city || '')){fields.city=city;fields.address=details.address || null;}
-      const cityValues=fields.city&&resolveCity?await resolveCity(fields.city):null;
-      if(fields.city&&resolveCity&&!cityValues)return review('ما قدرناش نطابقو المدينة مع لائحة شركة التوصيل. غادي يراجعها الفريق قبل التأكيد.');
+      const cityValues=fields.city&&resolveCity&&fields.city!==order.customerCity
+        ? await resolveCity(fields.city).catch(()=>null) : null;
       if(cityValues)fields.city=String(cityValues.customerCity);
       const prompt=deliveryPrompt(fields,order,items);
       const complete=!!(fields.name && fields.phone && fields.city && fields.address);

@@ -1838,7 +1838,7 @@ export async function handleIncomingMessage(
         // confirm blind without a real name, city, address, and delivery
         // phone, either known already or collected during this conversation.
         const ctxForGate = await getOrderContext(conv.orderId);
-        const fastPathCity = conv.collectedCity ?? ctxForGate?.customerCity ?? null;
+        const fastPathCity = ctxForGate?.customerCity ?? conv.collectedCity ?? null;
         const fastPathName = conv.collectedName ?? (isRealCustomerName(conv.customerName) ? conv.customerName : null);
         const fastPathAddress = conv.collectedAddress ?? ctxForGate?.customerAddress ?? null;
         const fastPathPhone = conv.collectedPhone ?? (ctxForGate?.orderSource !== "whatsapp" ? ctxForGate?.customerPhone : null) ?? null;
@@ -1849,23 +1849,18 @@ export async function handleIncomingMessage(
           broadcastToStore(storeId, "message", { conversationId: conv.id, role: "assistant", content: askMsg, ts: Date.now() });
           return;
         }
-        const canonicalCity=await resolveAiCityValues(storeId,conv.orderId,fastPathCity);
-        if(!canonicalCity){
-          await storage.updateConversationNeedsAttention(conv.id,1);
-          await queueReply(storeId,customerPhone,'خاصنا نراجعو مدينة التوصيل مع الفريق باش نختاروها من لائحة شركة التوصيل. الطلب باقي ما تأكدش.');
-          return;
-        }
         const confirmedAt = new Date();
         // Persist validated delivery info before acknowledging confirmation.
         // Sync the collected info into the real order record — not just aiConversations
         await db.update(orders).set({
-          ...canonicalCity, customerName: fastPathName, customerAddress: fastPathAddress, customerPhone: fastPathPhone,
+          customerCity: fastPathCity, customerName: fastPathName, customerAddress: fastPathAddress, customerPhone: fastPathPhone,
+          ...(fastPathCity !== ctxForGate.customerCity ? { waselexCityId: null, nearyaRegionId: null } : {}),
         } as any).where(and(eq(orders.id, conv.orderId),eq(orders.storeId,storeId)));
         if (!await storage.updateOrderStatus(conv.orderId, "confirme")) throw new Error("Order confirmation failed");
         await storage.updateAiConversationStatus(conv.id, "confirmed");
         await storage.updateConversationConfirmedAt(conv.id, confirmedAt);
         await recordDeliveryUpdateConsent(storeId,conv.orderId!,customerPhone,approvedDeliveryReview ? "تأكيد الطلب" : customerMessage).catch(()=>{});
-        const msg = `تأكد الطلب ديالك بالمعلومات اللي راجعنا ✅ شكراً على ثقتك فينا. غادي نعلموك بتقدم التوصيل.`;
+        const msg = `الطلب ديالك تأكّد ✅ غادي نصيفطوه ليك، والتوصيل متوقّع ما بين 24 و48 ساعة إن شاء الله. شكراً على ثقتك فينا!`;
         await storage.createAiLog({ storeId, orderId: conv.orderId, customerPhone, role: "assistant", message: msg });
         await storage.updateAiConversationLastMessage(conv.id, msg);
         const convAgeMs = confirmedAt.getTime() - new Date(conv.createdAt!).getTime();
@@ -1874,11 +1869,10 @@ export async function handleIncomingMessage(
         broadcastToStore(storeId, "ORDER_STATUS_UPDATED", { orderId: conv.orderId, status: "confirme", conversationId: conv.id, customerName: conv.customerName, ts: confirmedAt.getTime() });
         broadcastToStore(storeId, "message", { conversationId: conv.id, role: "assistant", content: msg, ts: Date.now() });
         console.log(`[AI] ✅ Order #${conv.orderId} CONFIRMED (fast-path) by ${conv.customerName}`);
-        await new Promise(r => setTimeout(r, 5000)); // human typing delay
         await queueReply(storeId, customerPhone, msg);
         return;
       }
-      // Already confirmed — fall through to delivery companion AI reply
+      if (liveOrderStatus === "confirme") return;
     }
 
     if (intent === "cancel" && conv.orderId) {
@@ -2138,7 +2132,7 @@ export async function handleIncomingMessage(
         }
       }
 
-      if (decision.isConfirmed) aiReply = "تأكد الطلب ديالك بالمعلومات اللي راجعنا ✅ شكراً على ثقتك فينا. غادي نعلموك بتقدم التوصيل.";
+      if (decision.isConfirmed) aiReply = "الطلب ديالك تأكّد ✅ غادي نصيفطوه ليك، والتوصيل متوقّع ما بين 24 و48 ساعة إن شاء الله. شكراً على ثقتك فينا!";
 
       // ── Customer asked about a DIFFERENT product than the current context ──
       // The AI has no real data about any product outside the conversation's
@@ -2291,7 +2285,7 @@ export async function handleIncomingMessage(
       // actually confirm when a real name, city, address, AND delivery
       // phone are known, either already on the order or collected during
       // this conversation.
-      const effectiveCityForConfirm = conv.collectedCity ?? ctx?.customerCity ?? decision.collectedCity ?? null;
+      const effectiveCityForConfirm = ctx?.customerCity ?? conv.collectedCity ?? decision.collectedCity ?? null;
       const effectiveNameForConfirm = conv.collectedName ?? (isRealCustomerName(conv.customerName) ? conv.customerName : null) ?? decision.collectedName ?? null;
       const effectiveAddressForConfirm = conv.collectedAddress ?? ctx?.customerAddress ?? decision.collectedAddress ?? null;
       const effectivePhoneForConfirm = conv.collectedPhone ?? (ctx?.orderSource !== "whatsapp" ? ctx?.customerPhone : null) ?? decision.collectedPhone ?? null;
@@ -2308,13 +2302,12 @@ export async function handleIncomingMessage(
       const needsCancel  = decision.isCancelled && conv.orderId;
 
       if (needsConfirm) {
-        const canonicalCity=await resolveAiCityValues(storeId,conv.orderId!,effectiveCityForConfirm!);
-        if(!canonicalCity){await storage.updateConversationNeedsAttention(conv.id,1);await queueReply(storeId,customerPhone,'خاصنا نراجعو مدينة التوصيل مع الفريق قبل تأكيد الطلب.');return;}
         const confirmedAt = new Date();
         // Persist validated delivery info before acknowledging confirmation.
         // Sync the collected info into the real order record — not just aiConversations
         await db.update(orders).set({
-          ...canonicalCity, customerName: effectiveNameForConfirm, customerAddress: effectiveAddressForConfirm, customerPhone: effectivePhoneForConfirm,
+          customerCity: effectiveCityForConfirm, customerName: effectiveNameForConfirm, customerAddress: effectiveAddressForConfirm, customerPhone: effectivePhoneForConfirm,
+          ...(effectiveCityForConfirm !== ctx?.customerCity ? { waselexCityId: null, nearyaRegionId: null } : {}),
         } as any).where(and(eq(orders.id, conv.orderId!),eq(orders.storeId,storeId)));
         if (!await storage.updateOrderStatus(conv.orderId!, "confirme")) throw new Error("Order confirmation failed");
         await storage.updateAiConversationStatus(conv.id, "confirmed");
