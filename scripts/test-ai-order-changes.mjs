@@ -191,8 +191,8 @@ test('delivery review audit failure rolls back order and conversation details',a
 test('real inbound handler confirms the reviewed Casablanca fields before acknowledging success',async()=>{const f=await fixture();try{
  const source=await read('server/ai-agent.ts');const a=source.indexOf('export async function handleIncomingMessage('),b=source.indexOf('/* ═',a);
  const ia=source.indexOf('function detectIntent('),ib=source.indexOf('function detectAttentionNeeded',ia);
- const logs=[],sent=[],buttons=[];let rejectConfirmation=false;
- const context={sendProductWelcomeMedia:async()=>false,handleAiUpsell:async()=>null,recordDeliveryUpdateConsent:async()=>{},getAiCityContext:async()=>null,resolveAiCityValues:async(_store,_id,city)=>({customerCity:city}),...guards,handleOrderChange:api.handleOrderChange,db:f.db,orders,orderItems,eq,and,
+ const logs=[],sent=[],buttons=[];let rejectConfirmation=false,expectedCity='Casablanca';
+ const context={sendProductWelcomeMedia:async()=>false,handleAiUpsell:async()=>null,recordDeliveryUpdateConsent:async()=>{},getAiCityContext:async()=>null,resolveAiCityValues:async()=>null,...guards,handleOrderChange:api.handleOrderChange,db:f.db,orders,orderItems,eq,and,
   MOROCCAN_CITIES:cities,WASELEX_CITIES_SEED:[],FRIEND_ORDER_KEYWORDS:[],aiSourceMatches:()=>true,aiProductsMatch:()=>true,
   CATALOG_KEYWORDS:[],VIDEO_KEYWORDS:[],AUDIO_KEYWORDS:[],IMAGE_KEYWORDS:[],CANCEL_KEYWORDS:[],
   storage:{getActiveAiConversationByPhone:async()=>(await f.db.select().from(aiConversations))[0],
@@ -205,7 +205,7 @@ test('real inbound handler confirms the reviewed Casablanca fields before acknow
   storeCanAutoConfirm:async()=>true,getOrderContext:async()=>{const o=(await f.db.select().from(orders))[0];return {...o,orderSource:o.source};},
   detectGender:()=>null,getGenderAddress:()=>({formal:'',friendly:''}),broadcastToStore(){},
   console:{log(){},warn(){},error(){}},enrichAiError:e=>e,
-  queueWhatsApp:async(_store,_phone,text)=>{if(/تأكد الطلب ديالك/.test(text)){const o=(await f.pg.query('SELECT * FROM orders')).rows[0];assert.equal(o.status,'confirme');assert.equal(o.customer_city,'Casablanca');assert.equal(o.customer_address,'الحي المحمدي');assert.equal(o.customer_name,'عبدالعزيز');}sent.push(text);},
+  queueWhatsApp:async(_store,_phone,text)=>{if(/الطلب ديالك تأكّد/.test(text)){const o=(await f.pg.query('SELECT * FROM orders')).rows[0];assert.equal(o.status,'confirme');assert.equal(o.customer_city,expectedCity);assert.equal(o.customer_address,'الحي المحمدي');assert.equal(o.customer_name,'عبدالعزيز');}sent.push(text);},
   sendWhatsAppButtons:async(_phone,body,actions)=>{buttons.push({body,actions});return true;},
   setTimeout:fn=>{fn();return 0;},Date,
  };
@@ -215,14 +215,21 @@ test('real inbound handler confirms the reviewed Casablanca fields before acknow
  assert.equal(buttons.at(-1).actions[0].text,'تأكيد الطلب');
  await handler(37,'212601687137',buttons.at(-1).actions[0].id);
  await handler(37,'212601687137',buttons.at(-1).actions[0].id);
- assert.equal(sent.filter(text=>/تأكد الطلب ديالك/.test(text)).length,1);
- assert.equal((await f.pg.query('SELECT status FROM orders')).rows[0].status,'confirme');assert.match(sent.at(-1),/تأكد الطلب ديالك/);
- assert.doesNotMatch(sent.at(-1),/24|48|مجاني|اليوم/);
+ assert.equal(sent.filter(text=>/الطلب ديالك تأكّد/.test(text)).length,1);
+ assert.equal((await f.pg.query('SELECT status FROM orders')).rows[0].status,'confirme');assert.match(sent.at(-1),/الطلب ديالك تأكّد/);
+ assert.match(sent.at(-1),/24 و48 ساعة/);
+ // A WooCommerce order keeps the city stored at checkout, even with a stale conversation city.
+ expectedCity='الدارالبيضاء';
+ await f.pg.exec("UPDATE orders SET status='nouveau',source='woocommerce',customer_city='الدارالبيضاء',waselex_city_id=182;UPDATE ai_conversations SET status='active',collected_city='Agadir'");
+ await handler(37,'212601687137','تأكيد الطلب');
+ assert.match(sent.at(-1),/24 و48 ساعة/);
+ assert.deepEqual((await f.pg.query('SELECT customer_city,waselex_city_id,status FROM orders')).rows[0],
+  {customer_city:'الدارالبيضاء',waselex_city_id:182,status:'confirme'});
  // A failed status update must never emit success, even after field review.
  await f.pg.exec("UPDATE orders SET status='nouveau';UPDATE ai_conversations SET status='active'");
  await handler(37,'212601687137','العنوان: حي السلام زنقة 3');rejectConfirmation=true;
  const start=sent.length;await handler(37,'212601687137','تأكيد الطلب');
- assert.ok(!sent.slice(start).some(s=>/تأكد الطلب ديالك/.test(s)));
+ assert.ok(!sent.slice(start).some(s=>/الطلب ديالك تأكّد/.test(s)));
  }finally{await f.pg.close();}});
 
 

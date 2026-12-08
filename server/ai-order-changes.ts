@@ -161,9 +161,8 @@ export async function handleOrderChange(database: any, storeId: number, conversa
       fields.name ||= conv.collectedName || null;
       fields.phone ||= conv.collectedPhone || null;
       if(city && cityKey(city)!==cityKey(fields.city || '')){fields.city=city;fields.address=details.address || null;}
-      const cityValues=fields.city&&resolveCity?await resolveCity(fields.city):null;
-      if(fields.city&&resolveCity&&!cityValues)return review('ما قدرناش نطابقو المدينة مع لائحة شركة التوصيل. غادي يراجعها الفريق قبل التأكيد.');
-      if(cityValues)fields.city=String(cityValues.customerCity);
+      const cityValues=fields.city&&resolveCity&&cityKey(fields.city)!==cityKey(order.customerCity || '')
+        ? await resolveCity(fields.city).catch(()=>null) : null;
       const prompt=deliveryPrompt(fields,order,items);
       const complete=!!(fields.name && fields.phone && fields.city && fields.address);
       if(existing && complete && reviewConsent && (reviewButton || lastQuestion===existing.prompt) && Object.keys(details).length===0 && !city){
@@ -171,7 +170,7 @@ export async function handleOrderChange(database: any, storeId: number, conversa
         if(departure.length)return review('الطلب خرج للتوصيل. غادي يراجع الفريق التعديل مع شركة التوصيل.');
         const values:any={customerName:fields.name,customerPhone:fields.phone,customerCity:fields.city,customerAddress:fields.address,status:'nouveau',updatedAt:new Date()};
         if(cityKey(order.customerCity || '')!==cityKey(fields.city!)){values.waselexCityId=null;values.nearyaRegionId=null;}
-        Object.assign(values,cityValues || {});
+        if(cityValues)Object.assign(values,cityValues,{customerCity:fields.city});
         await tx.update(orders).set(values).where(and(eq(orders.id,order.id),eq(orders.storeId,storeId)));
         await tx.update(aiConversations).set({customerName:fields.name,collectedName:fields.name,collectedPhone:fields.phone,collectedCity:fields.city,collectedAddress:fields.address,status:'active',confirmButtonsSent:0,confirmedAt:null,orderChangeState:{...state,deliveryReview:undefined,addressCheck:false}}).where(eq(aiConversations.id,conv.id));
         await tx.execute(sql`INSERT INTO ai_order_change_audit(store_id,order_id,conversation_id,before_state,after_state) VALUES (${storeId},${order.id},${conv.id},${JSON.stringify({name:order.customerName,phone:order.customerPhone,city:order.customerCity,address:order.customerAddress,status:order.status})}::jsonb,${JSON.stringify(values)}::jsonb)`);
