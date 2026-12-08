@@ -13,20 +13,20 @@ const {LivcashClient,readLivcashTracking,mapLivcashStatus,livcashTrackingCode}=a
 const aliases=vm.runInNewContext(stripTypeScriptTypes(await read('server/services/city-aliases.ts'),{mode:'transform'}).replace(/^export /gm,'')+';({normalizeCityKey,resolveCityAlias})');
 const baselineCities=JSON.parse(await read('server/integrations/livcash-city-list.json'));
 const reference=vm.runInNewContext(stripTypeScriptTypes(await read('server/integrations/livcash-cities.ts'),{mode:'transform'})
- .replace(/^import .*;\n/gm,'').replace(/^export /gm,'')+';({getLivcashCities,refreshLivcashCities,resolveLivcashCity,livcashCityOptions,parseLivcashCityNames})',
+ .replace(/^import .*;\n/gm,'').replace(/^export /gm,'')+';({getLivcashCities,refreshLivcashCities,resolveLivcashCity,livcashCityOptions,parseLivcashCityNames,livcashDeliveryFee})',
  {baselineCities,...aliases,fetch:(...args)=>globalThis.fetch(...args),AbortSignal});
-const {resolveLivcashCity,livcashCityOptions,parseLivcashCityNames}=reference;
+const {resolveLivcashCity,livcashCityOptions,parseLivcashCityNames,livcashDeliveryFee}=reference;
 const shipSource=await read('server/services/carrier-service.ts');
 const start=shipSource.indexOf("  if (provider.toLowerCase().replace(/[\\s_-]+/g, '') === 'livcash')");
 const end=shipSource.indexOf('  // ── Express Relais AIO',start);
-const ship=vm.runInNewContext(stripTypeScriptTypes('(async function(provider,creds,input){'+shipSource.slice(start,end).replace(/^\s*const .* = await import.*;$/gm,'')+'})',{mode:'transform'}),{LivcashClient,livcashTrackingCode,getLivcashCities:async()=>baselineCities,resolveLivcashCity,sanitizePhone:p=>p.replace(/^\+212/,'0')});
+const ship=vm.runInNewContext(stripTypeScriptTypes('(async function(provider,creds,input){'+shipSource.slice(start,end).replace(/^\s*const .* = await import.*;$/gm,'')+'})',{mode:'transform'}),{LivcashClient,livcashTrackingCode,getLivcashCities:async()=>baselineCities,resolveLivcashCity,livcashDeliveryFee,sanitizePhone:p=>p.replace(/^\+212/,'0')});
 
 test('documented multipart add and track use the fixed HTTPS endpoint, token and DH amount',async()=>{
  const original=globalThis.fetch,calls=[];
  globalThis.fetch=async(url,init)=>{calls.push({url,init,body:Object.fromEntries(init.body)});return Response.json({status:true,sku:'LC-ASSIGNED'});};
  try {
   const result=await ship('livcash',{apiKey:'secret',apiUrl:'https://untrusted.invalid'},{storeId:2,orderId:12,city:'Agadir',phone:'+212620302052',address:'Rue test',quantity:3,productName:'Manteau',totalPrice:29900,customerName:'Test'});
-  assert.equal(result.success,true);assert.equal(result.trackingNumber,'LC-ASSIGNED');
+  assert.equal(result.success,true);assert.equal(result.trackingNumber,'LC-ASSIGNED');assert.equal(result.deliveryFee,3500);
   assert.deepEqual(calls[0].body,{token:'secret',action:'add',ville:'Agadir',phone:'0620302052',qty:'1',adresse:'Rue test',note:'Manteau × 3',price:'299.00',name:'Test',tracking:'TG2-12'});
   assert.equal(calls[0].url,adapter.LIVCASH_ENDPOINT);assert.equal(calls[0].init.method,'POST');
   assert.equal(calls[0].init.headers['Content-Type'],undefined);
@@ -36,6 +36,22 @@ test('documented multipart add and track use the fixed HTTPS endpoint, token and
   assert.notEqual(livcashTrackingCode(2,12),livcashTrackingCode(3,12));
  }finally{globalThis.fetch=original;}
 });
+test('Livcash city fees use the carrier spellings and default to 35 DH',()=>{
+ const expected={
+  Casablanca:2000,Temara:2500,sale:2500,'Dar Bouazza':3000,Mohammadia:2500,'Ain Aouda':3000,
+  'Ain Attig':3000,Skhirat:3000,Bouznika:3000,Rabat:2500,Benslimane:3000,
+  'Sale El jadida':2500,Kenitra:2500,'El Aarjate':3000,Tamesna:3000,
+ };
+ for(const [name,fee] of Object.entries(expected)){
+  const official=resolveLivcashCity(name,baselineCities);
+  assert.ok(official,name);
+  assert.equal(livcashDeliveryFee(official),fee,name);
+ }
+ assert.equal(livcashDeliveryFee('El Aârjat'),3000);
+ assert.equal(livcashDeliveryFee('Témara'),2500);
+ assert.equal(livcashDeliveryFee('Agadir'),3500);
+});
+
 test('ambiguous creation, invalid JSON and documented failures are never retried or marked shipped',async()=>{
  const original=globalThis.fetch;
  try {for(const response of [()=>{throw Error('secret');},()=>new Response('<html>bad gateway</html>'),()=>Response.json({status:false,msg:'code de suivi déjà utilisé'}),()=>Response.json({status:'true',sku:'X'})]) {

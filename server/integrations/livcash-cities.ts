@@ -77,3 +77,28 @@ export function resolveLivcashCity(raw: string, names: string[]): string | undef
   // An unknown neighborhood must never fall through to a nearby city.
   return uniqueMatch(names.filter(name => normalizeCityKey(name) === alias));
 }
+
+const livcashFees = new Map<string, number>([
+  ['casablanca', 2000],
+  ['temara', 2500],
+  ['sale', 2500],
+  ['mohammedia', 2500],
+  ['mohammadia', 2500],
+  ['rabat', 2500],
+  ['sale el jadida', 2500],
+  ['kenitra', 2500],
+  ['dar bouazza', 3000],
+  ['ain aouda', 3000],
+  ['ain attig', 3000],
+  ['skhirat', 3000],
+  ['bouznika', 3000],
+  ['benslimane', 3000],
+  ['el aarjat', 3000],
+  ['el aarjate', 3000],
+  ['tamesna', 3000],
+]);
+
+/** Delivery cost in centimes for a city accepted by Livcash. */
+export function livcashDeliveryFee(city: string): number {
+  return livcashFees.get(normalizeCityKey(city)) ?? 3500;
+}

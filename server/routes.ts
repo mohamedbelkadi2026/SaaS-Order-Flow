@@ -2926,7 +2926,10 @@ export async function registerRoutes(
                   console.warn(`[SHIPPING-LOG]: ⚠️ Order #${ref} accepted by ${provider} without tracking — ${shipWarning}`);
                   allDbUpdates.push(
                     storage.updateOrder(order.id, {
-                      ...(provider.toLowerCase() === 'livcash' ? {carrierId:Number(orderCreds.id) || null} : {}),
+                      ...(provider.toLowerCase() === 'livcash' ? {
+                      carrierId: Number(orderCreds.id) || null,
+                      shippingCost: outcome.value.deliveryFee,
+                    } : {}),
                       shippingProvider: provider,
                       carrierName:      provider,
                       status:           'Attente De Ramassage',
@@ -2992,9 +2995,9 @@ export async function registerRoutes(
                 // Decrement stock for shipped order (fire-and-forget, never blocks shipment)
                 storage.decrementStockForOrder(order.id, storeId)
                   .catch(err => console.error(`[STOCK-DECREMENT] Failed for order #${order.id}:`, err));
-                // Static delivery fee fallback (skipped for EC — per-city table takes priority)
+                // Static delivery fee fallback for carriers without priority city pricing
                 const fee = (orderCreds as any).deliveryFee || 0;
-                if (fee > 0 && provider.toLowerCase() !== 'expresscoursier') {
+                if (fee > 0 && !['expresscoursier', 'livcash'].includes(provider.toLowerCase())) {
                   allDbUpdates.push(storage.updateOrder(order.id, { shippingCost: fee }));
                 }
                 // Try to get real per-city delivery cost from Digylog

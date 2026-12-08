@@ -1181,7 +1181,7 @@ export async function shipOrderToCarrier(
 
   if (provider.toLowerCase().replace(/[\s_-]+/g, '') === 'livcash') {
     const { LivcashClient, livcashTrackingCode } = await import('../integrations/livcash');
-    const { getLivcashCities, resolveLivcashCity } = await import('../integrations/livcash-cities');
+    const { getLivcashCities, resolveLivcashCity, livcashDeliveryFee } = await import('../integrations/livcash-cities');
     if (input.isStock) return {success:false,permanent:true,error:'Livcash : le mode stock entrepôt n’est pas documenté. Choisissez un colis simple.'};
     try {
       const ville = resolveLivcashCity(input.city, await getLivcashCities());
@@ -1197,7 +1197,7 @@ export async function shipOrderToCarrier(
       const returned=typeof response.sku==='string' ? response.sku.trim() : '';
       // Livcash may assign a SKU different from the submitted reference.
       if(returned.length>120) return {success:false,permanent:true,error:'Livcash : référence invalide. Vérifiez le colis avant de réessayer.'};
-      return {success:true,trackingNumber:returned || tracking,attempts:1};
+      return {success:true,trackingNumber:returned || tracking,deliveryFee:livcashDeliveryFee(ville),attempts:1};
     } catch(error:any) {
       return {success:false,error:error?.message || 'Livcash indisponible.',httpStatus:error?.status || 502,permanent:true};
     }
