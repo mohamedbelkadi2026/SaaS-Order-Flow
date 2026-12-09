@@ -73,15 +73,40 @@ test('tracking acknowledgements and unrelated parcels never manufacture a delive
  assert.deepEqual(readLivcashTracking({statut:'Nouveau code inconnu'},'A'),{raw:'Nouveau code inconnu',status:null});
 });
 
-const orders=pgTable('orders',{id:integer('id'),storeId:integer('store_id'),shippingProvider:text('shipping_provider'),trackNumber:text('track_number'),status:text('status'),carrierId:integer('carrier_id'),commentStatus:text('comment_status')});
+test('tracking reads explicit stage labels in successful envelopes and singleton parcel results',()=>{
+ for (const response of [
+  {status:true,msg:'Livrée'},
+  {success:true,data:'Livré'},
+  {status:true,data:[{statut:'Livrée'}]},
+  {status:true,msg:{current_status:{name:'Livré'}}},
+  {status:true,data:{tracking:'A',status:{id:6,label:'Livré *'}}},
+  {status:true,parcel:{tracking_code:'A',delivery_status:'Colis livré'}},
+ ]) assert.equal(readLivcashTracking(response,'A')?.status,'delivered');
+ for (const response of [
+  {status:true,data:[{tracking:'B',statut:'Livrée'}]},
+  {status:true,data:[{statut:'Livré'},{statut:'Refusé'}]},
+  {status:true,msg:'Le colis sera livré demain'},
+  {status:true,history:[{tracking:'A',statut:'Livré'}]},
+  {status:false,msg:'Livré'},
+  {status:'false',msg:'Livré'},
+  {status:true,msg:'Livré',data:{tracking:'B'}},
+ ]) assert.equal(readLivcashTracking(response,'A'),null);
+});
+
+const orders=pgTable('orders',{carrierName:text('carrier_name'),id:integer('id'),storeId:integer('store_id'),shippingProvider:text('shipping_provider'),trackNumber:text('track_number'),status:text('status'),carrierId:integer('carrier_id'),commentStatus:text('comment_status')});
 const carrierAccounts=pgTable('carrier_accounts',{id:integer('id'),storeId:integer('store_id'),carrierName:text('carrier_name'),isActive:integer('is_active'),apiKey:text('api_key')});
 const jobSource=stripTypeScriptTypes(await read('server/jobs/livcash-sync.ts'),{mode:'transform'}).replace(/^import .*;\n/gm,'').replaceAll('export async function','async function').replaceAll('export function','function');
 test('real SQL polling isolates stores and accounts, rotates 50-item pages and preserves unknown statuses',async()=>{
  const pg=new PGlite();await pg.exec(`CREATE TABLE carrier_accounts(id int primary key,store_id int,carrier_name text,is_active int,api_key text);CREATE TABLE orders(id int primary key,store_id int,shipping_provider text,track_number text,status text,carrier_id int,comment_status text);`);
  const migration=await read('migrations/2026_11_02_livcash_sync_cursor.sql');await pg.exec(migration);await pg.exec(migration);
  await pg.exec(`INSERT INTO carrier_accounts VALUES(1,1,'livcash',1,'s1'),(2,2,'livcash',1,'s2'),(3,2,'livcash',1,'s3'),(4,1,'sendit',1,'other');INSERT INTO orders SELECT i,1,'livcash','T'||i,'in_progress',NULL,NULL FROM generate_series(1,51) i;INSERT INTO orders VALUES(101,2,'livcash','other-store','in_progress',2,NULL),(102,1,'sendit','other-carrier','in_progress',NULL,NULL),(103,2,'livcash','ambiguous','in_progress',NULL,NULL),(104,2,'livcash','account3','in_progress',3,NULL),(105,1,'livcash','done','delivered',1,NULL);`);
+ await pg.exec(`ALTER TABLE orders ADD COLUMN carrier_name text;
+ UPDATE orders SET shipping_provider=NULL,carrier_name='Livcash',status='Attente De Ramassage' WHERE id=1;
+ UPDATE orders SET shipping_provider=' LivCash ',track_number=' T2 ' WHERE id=2;
+ UPDATE carrier_accounts SET carrier_name='Livcash' WHERE id=1;
+ UPDATE orders SET carrier_name='Livcash' WHERE id=102;`);
  const db=drizzle(pg),calls=[],events=[];
- class FakeClient {constructor(token){this.token=token;}async track(tracking){calls.push({token:this.token,tracking});return {tracking,statut:tracking==='T1'?'Livré':tracking==='T2'?'Unknown phase':'En transit'};}}
+ class FakeClient {constructor(token){this.token=token;}async track(tracking){calls.push({token:this.token,tracking});return tracking==='T1'?{status:true,data:[{statut:'Livré'}]}:{tracking,statut:tracking==='T2'?'Unknown phase':'En transit'};}}
  const storage={updateOrderStatus:async(id,status)=>db.update(orders).set({status}).where(eq(orders.id,id)),updateOrder:async(id,patch)=>db.update(orders).set(patch).where(eq(orders.id,id)),createOrderFollowUpLog:async()=>{}};
  const {syncLivcash}=vm.runInNewContext(jobSource+';({syncLivcash})',{db,orders,carrierAccounts,and,eq,sql,gt,asc,storage,broadcastToStore:(...args)=>events.push(args),LivcashClient:FakeClient,readLivcashTracking,console});
  await syncLivcash(1);assert.equal(calls.length,50);assert.ok(calls.every(c=>c.token==='s1'));
