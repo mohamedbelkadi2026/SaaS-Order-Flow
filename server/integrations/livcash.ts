@@ -30,9 +30,9 @@ export class LivcashClient {
   create(fields: Record<string,string|number>) { return this.request('add',fields); }
 }
 export function mapLivcashStatus(raw: string): string|null {
-  const key=raw.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[_-]+/g,' ').replace(/\s+/g,' ');
+  const key=raw.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[_-]+/g,' ').replace(/\s*\*+$/,'').replace(/\s+/g,' ').trim();
   const map: Record<string,string>={
-    'livre':'delivered','livree':'delivered','livraison effectuee':'delivered','delivered':'delivered',
+    'livre':'delivered','livree':'delivered','livraison effectuee':'delivered','livraison reussie':'delivered','colis livre':'delivered','colis livree':'delivered','delivered':'delivered',
     'refuse':'refused','refusee':'refused','refuse par le client':'refused','refused':'refused',
     'retourne':'retourné','retournee':'retourné','returned':'retourné','retour recu':'retourné','retour receptionne':'retourné',
     'en cours de retour':'RETOUR READY','retour en cours':'RETOUR READY','retour pret':'RETOUR READY','retour ready':'RETOUR READY','return pending':'RETOUR READY',
@@ -44,27 +44,66 @@ export function mapLivcashStatus(raw: string): string|null {
   };
   return Object.hasOwn(map, key) ? map[key] : null;
 }
-/** Tracking response format is not specified by the public docs. Accept only
- * an actual string stage; a boolean status is an API acknowledgement, never delivery.
- */
-export function readLivcashTracking(response:any,tracking:string): {raw:string;status:string|null}|null {
-  if (!response || response.status===false || response.success===false) return null;
-  function visit(node:any,depth=0,inArray=false):string|null {
-    if(!node || typeof node!=='object' || depth>4 || node.status===false || node.success===false)return null;
-    if(Array.isArray(node)){for(const item of node){const raw=visit(item,depth+1,true);if(raw)return raw;}return null;}
-    const reference=node.tracking ?? node.tracking_number ?? node.sku ?? node.trackingNumber;
-    if(reference!=null && String(reference).trim()!==tracking)return null;
-    for(const key of ['data','parcel','result','colis']) {const raw=visit(node[key],depth+1,inArray && reference==null);if(raw)return raw;}
-    if(inArray && reference==null)return null;
-    for(const key of ['statut','etat','etat_livraison','parcel_status','status_text','status_label','status']) {
-      const raw=node[key];
-      if (typeof raw !== 'string') continue;
-      const label = raw.trim();
-      if (label && label.length <= 120 && !/^(true|false|success|ok|error|failed|[0-9]+)$/i.test(label)) return label;
+/** Only explicit parcel stages are actionable; API acknowledgements are not statuses. */
+export function readLivcashTracking(response:any, tracking:string): {raw:string;status:string|null}|null {
+  const failure = (node:any) => [node?.status, node?.success].some(value => value === false || value === 'false');
+  const fields = ['statut', 'etat', 'etat_livraison', 'parcel_status', 'status_text', 'status_label',
+    'current_status', 'delivery_status', 'status_name', 'statut_livraison', 'status'];
+  const stage = (value:any):string|null => {
+    if (typeof value !== 'string') return null;
+    const label = value.trim();
+    return label && label.length <= 120 && !/^(true|false|success|ok|error|failed|[0-9]+)$/i.test(label)
+      ? label : null;
+  };
+  function visit(node:any, depth=0, scoped=false, requireReference=false):string|null {
+    if (!node || typeof node !== 'object' || depth > 6 || failure(node)) return null;
+    if (Array.isArray(node)) {
+      // A successful single-parcel track request may wrap its result in a
+      // singleton array. Multiple records must identify the requested parcel.
+      for (const item of node) {
+        const raw = visit(item, depth+1, scoped && node.length === 1, !scoped || node.length !== 1);
+        if (raw) return raw;
+      }
+      return null;
     }
-    return null;
+    const reference = node.tracking ?? node.tracking_number ?? node.sku ?? node.trackingNumber
+      ?? node.tracking_code ?? node.code_suivi;
+    if (reference != null && String(reference).trim() !== tracking) return null;
+    const matched = reference != null;
+    const trusted = !requireReference || matched;
+    const acknowledged = scoped || matched || (trusted && (node.status === true || node.success === true));
+    // Only inspect current parcel containers, never a history/event list.
+    const containers = ['data','parcel','result','colis','parcels','msg','message'];
+    for (const key of containers) {
+      const value = node[key];
+      const raw = visit(value, depth+1, acknowledged, !trusted);
+      if (raw) return raw;
+    }
+    if (!trusted) return null;
+    let unknown:string|null = null;
+    for (const key of fields) {
+      const value = node[key];
+      const labels = typeof value === 'object' && value && !Array.isArray(value)
+        ? [value.label, value.name, value.libelle, value.title, value.text]
+        : [value];
+      for (const label of labels) {
+        const raw = stage(label);
+        if (!raw) continue;
+        if (mapLivcashStatus(raw)) return raw;
+        if (!unknown) unknown = raw;
+      }
+    }
+    // Some endpoints expose the current stage as a string in the envelope.
+    // Require an exact known label rather than treating arbitrary messages as states.
+    if (containers.some(key => node[key] && typeof node[key] === 'object')) return unknown;
+    for (const key of containers) {
+      const raw = stage(node[key]);
+      if (raw && mapLivcashStatus(raw)) return raw;
+    }
+    return unknown;
   }
-  const raw=visit(response);return raw?{raw,status:mapLivcashStatus(raw)}:null;
+  const raw = visit(response);
+  return raw ? {raw, status:mapLivcashStatus(raw)} : null;
 }
 export function livcashTrackingCode(storeId:number,orderId:number): string {
   if(!Number.isSafeInteger(storeId)||storeId<=0||!Number.isSafeInteger(orderId)||orderId<=0)throw new LivcashError(400,'Référence Livcash invalide.');
