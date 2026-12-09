@@ -221,7 +221,10 @@ test('real inbound handler confirms the reviewed Casablanca fields before acknow
  // A WooCommerce order keeps the city stored at checkout, even with a stale conversation city.
  expectedCity='الدارالبيضاء';
  await f.pg.exec("UPDATE orders SET status='nouveau',source='woocommerce',customer_city='الدارالبيضاء',waselex_city_id=182;UPDATE ai_conversations SET status='active',collected_city='Agadir'");
- await handler(37,'212601687137','تأكيد الطلب');
+ const previousReceipts=sent.filter(text=>/الطلب ديالك تأكّد/.test(text)).length;
+ await handler(37,'212601687137','Marhba c confirmer');
+ await handler(37,'212601687137','Marhba c confirmer');
+ assert.equal(sent.filter(text=>/الطلب ديالك تأكّد/.test(text)).length,previousReceipts+1);
  assert.match(sent.at(-1),/24 و48 ساعة/);
  assert.deepEqual((await f.pg.query('SELECT customer_city,waselex_city_id,status FROM orders')).rows[0],
   {customer_city:'الدارالبيضاء',waselex_city_id:182,status:'confirme'});
