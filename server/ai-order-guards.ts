@@ -15,8 +15,22 @@ export function mediaRequest(message:string):'image'|'video'|'audio'|null {
 }
 export function explicitConfirmation(message:string):boolean {
  const s=norm(message);
- if(mediaRequest(message) || /[?؟]/.test(message) || new RegExp("(?:^| )(?:لا|ماشي|non|not|no|wach|واش|شنو|كيفاش|فين)(?: |$)","u").test(s))return false;
- return new RegExp("^(?:تأكيد الطلب|تاكيد الطلب|نعم|اه|آه|واخا|واخا اكد|صافي اكد|اكد الطلب|اكد ليا الطلب|(?:صافي )?(?:غير )?(?:اكد|أكد|اكدلي|اكد ليا) (?:الطلب|الطلبية|طلبية|طلبيه|طلبلي)|oui|yes|ok|okay|ah|wakha|confirmer|confirm|je confirme|je confirme la commande|اوافق)(?: (?:شكرا|merci|svp))?$","u").test(s);
+ if(s.length>180 || mediaRequest(message) || /[?؟]/.test(message) || /(?:^| )(?:لا|ماشي|non|not|no|pas|machi|wach|واش|شنو|كيفاش|فين)(?: |$)/u.test(s))return false;
+ // Greetings and thanks may surround a clear approval, but do not authorize
+ // an order on their own. Match the entire reply to exclude conditions,
+ // questions, cancellations and changes to the order.
+ const courtesy='(?:marhba|mar7ba|merhba|mrhba|مرحبا|اهلا|salam|slm|سلام|السلام عليكم|bonjour|bonsoir|salut|شكرا|merci|svp|oui|ok|واخا|نعم)';
+ const approval=[
+  'تأكيد الطلب|تاكيد الطلب|نعم|اه|آه|واخا|واخا اكد|صافي اكد|اكد الطلب|اكد ليا الطلب',
+  '(?:صافي )?(?:غير )?(?:اكد|أكد|اكدلي|اكد ليا) (?:الطلب|الطلبية|طلبية|طلبيه|طلبلي)',
+  'موافق|اوافق|كنأكد الطلب|كناكد الطلب|الطلب مؤكد|صيفطوه|صيفطوها|صيفطها|صيفطو ليا|سيفطوه|سيفطوها',
+  'oui|yes|ok|okay|ah|wakha|waxxa|d accord|c est bon|c bon',
+  'confirm|confirmer|confirme|confirmee|(?:c|c est) confirm(?:e|ee|er)',
+  'je confirme(?: (?:la|ma|cette) commande)?|commande confirmee',
+  'sifto|siftou|siftoh|siftouh|sftoh|sftoha|siftoha|siftouha',
+  'بغيتها|بغيتو|بغيتوه|ناخدها|ناخدو|bghitha|bghito|britha|brito',
+ ].join('|');
+ return new RegExp(`^(?:${courtesy} )*(?:${approval})(?: ${courtesy})*$`,'u').test(s);
 }
 /** Darija acknowledgments apply only to the latest complete delivery review. */
 export function deliveryReviewAcknowledgment(message:string):boolean {

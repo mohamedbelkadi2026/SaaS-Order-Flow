@@ -30,13 +30,16 @@ test('current-message provenance, known city and explicit edit protect saved sit
  assert.equal(validatedDeliveryInfo('Hay Riad',{...fields,address:'Hay Riad'},fields,[],'شنو هو العنوان؟').address,'Hay Riad');
 });
 test('only an explicit customer confirmation authorizes confirmation; assistant claims and questions do not',()=>{
- for(const text of ['تأكيد الطلب','نعم','oui','je confirme','واخا','صافي غير أكد طلبية'])assert.equal(explicitConfirmation(text),true,text);
- for(const text of ['واش الطلب تأكد؟','لا ما تأكدش','واش كاين؟','صيفط ليا فيديو','not confirmed','الكوموند ديالك تأكدات ✅'])assert.equal(explicitConfirmation(text),false,text);
+ for(const text of ['تأكيد الطلب','نعم','oui','je confirme','واخا','صافي غير أكد طلبية','Marhba c confirmer','Mar7ba, c’est confirmé merci','c confirmé','je confirme ma commande','مرحبا، تأكيد الطلب','salam siftoh merci','صيفطوه','d’accord','commande confirmée','ok je confirme','bghitha','بغيتها'])assert.equal(explicitConfirmation(text),true,text);
+ for(const text of ['واش الطلب تأكد؟','لا ما تأكدش','واش كاين؟','صيفط ليا فيديو','not confirmed','الكوموند ديالك تأكدات ✅','Marhba','merci','Marhba c confirmer ?','pas confirmé','je confirme si livraison gratuite','je confirme mais changer la ville','marhba confirmer ou annuler','salam wach confirmé','ok mais je veux une photo','je ne confirme pas','c confirmer demain','sift liya','bghitha ila kan taman 100 dh'])assert.equal(explicitConfirmation(text),false,text);
 });
 test('production intent and model decision paths enforce the guard rather than trust generated success text',async()=>{
  const src=await read('server/ai-agent.ts'),a=src.indexOf('function detectIntent('),b=src.indexOf('function detectAttentionNeeded',a);
  const detectIntent=vm.runInNewContext(stripTypeScriptTypes(src.slice(a,b)+';detectIntent',{mode:'transform'}),{...guards,CATALOG_KEYWORDS:[],VIDEO_KEYWORDS:[],AUDIO_KEYWORDS:[],IMAGE_KEYWORDS:[],CANCEL_KEYWORDS:[]});
  assert.equal(detectIntent('Sft liya tswira dyalo'),'image');assert.equal(detectIntent('Ou vidéo'),'video');assert.equal(detectIntent('واش نأكد؟'),null);
+ assert.equal(detectIntent('Marhba c confirmer'),'confirm');
+ assert.equal(detectIntent('Marhba'),null);
+ assert.equal(detectIntent('Marhba c confirmer ?'),null);
  const start=src.indexOf('      // A generated reply can never authorize'),end=src.indexOf('      // ── Detect early whether',start);
  const decision={isConfirmed:true,isCancelled:false};
  const out=vm.runInNewContext(stripTypeScriptTypes(src.slice(start,end)+';({decision,aiReply})',{mode:'transform'}),{...guards,decision,customerMessage:'شنو المدة؟',intent:null,liveOrderStatus:"nouveau",aiReply:'الكوموند ديالك تأكدات ✅'});
