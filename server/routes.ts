@@ -7339,6 +7339,7 @@ export async function registerRoutes(
       const order = await storage.createOrder({
         storeId,
         magasinId: resolvedMagasinId,
+        integrationId: integration.id,
         orderNumber: youcanOrderNumber,
         customerName,
         customerPhone,
@@ -9136,6 +9137,7 @@ function ensureHeaders(sheet) {
         order = await storage.createOrder({
           storeId,
           magasinId: shopifyMagasinId,
+          integrationId: integration.id,
           orderNumber: parsed.orderNumber,
           customerName: parsed.customerName,
           customerPhone: parsed.customerPhone || "",
@@ -21062,6 +21064,7 @@ function submitOrder(e){
 
           const order = await storage.createOrder({
             storeId, magasinId,
+            integrationId: body.sheetId && integration?.spreadsheetId === body.sheetId ? integration.id : null,
             orderNumber: parsed.orderNumber,
             customerName: parsed.customerName,
             customerPhone: parsed.customerPhone,

@@ -15,7 +15,7 @@ import { aiSourceMatches, aiProductsMatch } from "@shared/ai-order-scope";
 import OpenAI from "openai";
 import { storage } from "./storage";
 import { broadcastToStore } from "./sse";
-import { getOrderShopName, orderProductPreviewUrl } from "./whatsapp-order-preview";
+import { getOrderShopName } from "./whatsapp-order-preview";
 import { getMetaConnection, metaWindowOpen, sendMetaOrderTemplate, queueMetaContent } from "./meta-whatsapp-service";
 import { sendWhatsAppMessage, sendWhatsAppImage, sendWhatsAppFile, sendWhatsAppButtons } from "./whatsapp-service";
 import { db } from "./db";
@@ -1200,14 +1200,10 @@ async function triggerAIForNewOrderInner(
     const meta = await getMetaConnection(storeId);
     const needsTemplate = !!meta && !await metaWindowOpen(storeId,customerPhone);
     const name = productLabel || orderRow.rawProductName || "—";
-    const hasProductContent = !!(ctx.descriptionDarija || ctx.productImageUrl ||
-      ctx.productImageUrls?.length || ctx.productVideoUrls?.length || ctx.productAudioUrls?.length);
-    const productPreview = needsTemplate && ctx.productId && hasProductContent
-      ? orderProductPreviewUrl(storeId, orderId, ctx.productId) : null;
+    // Keep the approved eight-parameter template. Product media is sent as
+    // WhatsApp attachments when the customer opens the messaging window.
     const description = ctx.descriptionDarija?.replace(/\s+/g, " ").trim();
-    const templateProduct = productPreview
-      ? [name.slice(0, 100), description ? description.slice(0, 105) : "", `تفاصيل المنتج: ${productPreview}`].filter(Boolean).join(" · ")
-      : name;
+    const templateProduct = description ? [name.slice(0, 150), description.slice(0, 105)].join(" · ") : name;
     const buttonsAccepted = needsTemplate ? await sendMetaOrderTemplate(storeId,customerPhone,[
       storeName,customerName || "—",customerPhone,orderRow.customerCity || "—",orderRow.customerAddress || "—",
       templateProduct,String(orderRow.rawQuantity || 1),((orderRow.totalPrice || 0)/100).toFixed(2),

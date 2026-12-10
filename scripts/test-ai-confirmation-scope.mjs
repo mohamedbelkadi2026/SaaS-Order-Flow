@@ -156,9 +156,9 @@ test('worker retries only the historical local block, once, under the original s
     t.storage.updateAiConversationStatus = async (id,status) => t.db.update(aiConversations).set({status}).where(eq(aiConversations.id,id));
     t.ctx.getMetaConnection = async () => ({phone_number_id:'111111'});
     t.ctx.getStoreName = async (_store, order) => order ? 'souk199' : 'Promomarkett';
-    t.ctx.getOrderContext = async () => ({ productName:'Test', productId:10, productVideoUrls:['product.mp4'] });
-    t.ctx.orderProductPreviewUrl = () => 'https://www.tajergrow.com/api/whatsapp/product-preview/example';
-    t.ctx.queueMetaContent = async () => {};
+    t.ctx.getOrderContext = async () => ({ productName:'Test', productId:10, descriptionDarija:'كابل مرن', productVideoUrls:['product.mp4'] });
+    const queued = [];
+    t.ctx.queueMetaContent = async (...args) => { queued.push(args); };
     t.ctx.metaWindowOpen = async () => false;
     t.ctx.sendMetaOrderTemplate = async (store,phone,parameters,_outcome,orderId) => {
       t.sent.push({store,phone,parameters,orderId});
@@ -187,7 +187,9 @@ test('worker retries only the historical local block, once, under the original s
     await t.autoSettings.saveWaAutoSettings(91,{aiConfirmation:true});
     await withMetaSender(91,'111111',()=>Promise.all([t.batch(),t.batch()]));
     assert.deepEqual(t.sent.map(x=>[x.store,x.phone,x.parameters[0],x.orderId]),[[91,target.customerPhone,'souk199',target.id]]);
-    assert.match(t.sent[0].parameters[5], /Test.*https:\/\/www\.tajergrow\.com\/api\/whatsapp\/product-preview/);
+    assert.equal(t.sent[0].parameters[5], 'Test · كابل مرن');
+    assert.ok(!t.sent[0].parameters.some(value => /tajergrow\.com|product-preview/.test(value)));
+    assert.ok(queued.some(args => args[3] === 'video' && args[4] === 'product.mp4'));
     await withMetaSender(91,'111111',()=>t.batch());
     assert.equal(t.sent.length,1);
     const preflight = await seed({source:'woocommerce'},oldError);
