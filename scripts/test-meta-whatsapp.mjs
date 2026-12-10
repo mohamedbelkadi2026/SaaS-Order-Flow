@@ -347,20 +347,30 @@ test('the order brand resolves within its tenant and the signed preview displays
  try {
   await pg.exec(`
    CREATE TABLE stores(id int PRIMARY KEY,owner_id int,name text);
-   CREATE TABLE store_integrations(id int PRIMARY KEY,store_id int,magasin_id int,connection_name text);
-   CREATE TABLE orders(id int PRIMARY KEY,store_id int,magasin_id int,integration_id int,source text,customer_address text);
+   CREATE TABLE store_integrations(id int PRIMARY KEY,store_id int,magasin_id int,connection_name text,provider text,type text,credentials text);
+   CREATE TABLE orders(id int PRIMARY KEY,store_id int,magasin_id int,source text,customer_address text);
    CREATE TABLE order_items(order_id int,product_id int);
    CREATE TABLE products(id int PRIMARY KEY,store_id int,name text,description text,description_darija text,whatsapp_description text,
     whatsapp_image_urls jsonb,whatsapp_image_url text,image_url text,whatsapp_video_urls jsonb,whatsapp_video_url text,whatsapp_audio_urls jsonb,whatsapp_audio_url text);
    INSERT INTO stores VALUES (37,1,'Promomarkett'),(38,1,'souk199'),(39,2,'Foreign store');
-   INSERT INTO store_integrations VALUES (1,37,38,'WooCommerce'),(2,37,NULL,'souk199.com'),(3,39,39,'Foreign integration');
-   INSERT INTO orders VALUES (1,37,38,1,'woocommerce','PRIVATE ADDRESS'),(2,37,37,2,'woocommerce',NULL),
-    (3,37,39,3,'woocommerce',NULL),(4,37,NULL,NULL,'whatsapp',NULL);
+   INSERT INTO store_integrations VALUES
+    (1,37,38,'WooCommerce','woocommerce','store','{}'),
+    (2,37,NULL,'souk199.com','woocommerce','store','{}'),
+    (3,39,39,'Foreign integration','woocommerce','store','{}'),
+    (4,37,NULL,'Connection 1','shopify','store','{"storeUrl":"https://fourth-shop.com/path?secret=hidden"}'),
+    (5,37,NULL,'Other Shopify shop','shopify','store','{}'),
+    (6,37,38,NULL,'youcan','webhook','{}');
+   INSERT INTO orders VALUES (1,37,38,'woocommerce','PRIVATE ADDRESS'),(2,37,37,'woocommerce',NULL),
+    (3,37,39,'woocommerce',NULL),(4,37,NULL,'whatsapp',NULL),(5,37,NULL,'shopify',NULL),
+    (6,37,NULL,'shopify',NULL),(7,37,NULL,'youcan',NULL),(8,37,37,'woocommerce',NULL),
+    (9,37,38,'woocommerce',NULL);
    INSERT INTO order_items VALUES (1,10),(1,11);
    INSERT INTO products VALUES (10,37,'Camera','Plain',NULL,'<script>unsafe</script>',
     '["/uploads/whatsapp/37/camera.jpg","/uploads/whatsapp/39/private.jpg"]',NULL,NULL,
     '["https://example.com/video.mp4"]',NULL,'["/uploads/whatsapp/37/voice.mp3"]',NULL),
     (11,39,'Foreign',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);`);
+  await pg.exec(await read('migrations/2026_12_10_order_origin_integration.sql'));
+  await pg.exec('UPDATE orders SET integration_id=CASE id WHEN 1 THEN 1 WHEN 2 THEN 2 WHEN 3 THEN 3 WHEN 5 THEN 4 END');
   const api=vm.runInNewContext(clean(await read('server/whatsapp-order-preview.ts'))+
    '\n({getOrderShopName,orderProductPreviewUrl,registerWhatsAppOrderPreview})',{
     pool:pg,createHmac,timingSafeEqual,URL,Buffer,Date,process:{env:{SESSION_SECRET:'test-only'}},
@@ -370,6 +380,11 @@ test('the order brand resolves within its tenant and the signed preview displays
   assert.equal(await api.getOrderShopName(37,3),null);
   assert.equal(await api.getOrderShopName(37,4),'Promomarkett');
   assert.equal(await api.getOrderShopName(39,1),null);
+  assert.equal(await api.getOrderShopName(37,5),'fourth-shop.com');
+  assert.equal(await api.getOrderShopName(37,6),null);
+  assert.equal(await api.getOrderShopName(37,7),'souk199');
+  assert.equal(await api.getOrderShopName(37,8),'souk199.com');
+  assert.equal(await api.getOrderShopName(37,9),'souk199');
   let handler;
   api.registerWhatsAppOrderPreview({get(_path,h){handler=h;}});
   const call=async url=>{

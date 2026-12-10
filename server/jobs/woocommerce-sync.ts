@@ -152,6 +152,7 @@ async function syncWooCommerceStore(integration: any) {
 
       await storage.createOrder({
         storeId,
+        integrationId: integration.id,
         orderNumber,
         customerName,
         customerPhone,

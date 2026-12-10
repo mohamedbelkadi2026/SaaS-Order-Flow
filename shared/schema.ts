@@ -169,6 +169,7 @@ export const orders = pgTable("orders", {
   id: serial("id").primaryKey(),
   storeId: integer("store_id").references(() => stores.id).notNull(),
   magasinId: integer("magasin_id").references(() => stores.id),
+  integrationId: integer("integration_id"), // originating store connection, when known
   orderNumber: text("order_number").notNull(),
   customerName: text("customer_name").notNull(),
   customerPhone: text("customer_phone").notNull(),

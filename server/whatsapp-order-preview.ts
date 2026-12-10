@@ -17,19 +17,56 @@ function previewSignature(payload: string, secret: string) {
   return createHmac("sha256", secret).update("whatsapp-product-preview:" + payload).digest("base64url");
 }
 
+/** Identify the order's actual boutique without borrowing another connection. */
 export async function getOrderShopName(storeId: number, orderId: number): Promise<string | null> {
   const result = await pool.query(`
-    SELECT coalesce(CASE WHEN magasin.id<>account.id THEN nullif(btrim(magasin.name), '') END,
-      nullif(btrim(integration.connection_name), ''),
-      CASE WHEN lower(o.source) IN ('woocommerce', 'wordpress', 'shopify', 'youcan', 'lightfunnels')
-        OR o.integration_id IS NOT NULL THEN NULL ELSE nullif(btrim(account.name), '') END) AS name
+    SELECT o.magasin_id, o.integration_id, o.source, account.name AS account_name,
+      magasin.id AS valid_magasin_id, magasin.name AS magasin_name,
+      integration.id AS valid_integration_id, integration.connection_name, integration.credentials,
+      integration_magasin.name AS integration_magasin_name,
+      EXISTS (SELECT 1 FROM stores sibling WHERE sibling.owner_id=account.owner_id AND sibling.id<>account.id) AS has_other_shops
     FROM orders o
     JOIN stores account ON account.id=o.store_id
-    LEFT JOIN store_integrations integration ON integration.id=o.integration_id AND integration.store_id=o.store_id
-    LEFT JOIN stores magasin ON magasin.id=coalesce(nullif(o.magasin_id,o.store_id),integration.magasin_id,o.magasin_id)
+    LEFT JOIN stores magasin ON magasin.id=o.magasin_id
       AND (magasin.id=account.id OR magasin.owner_id=account.owner_id)
+    LEFT JOIN LATERAL (
+      SELECT i.id, i.magasin_id, i.connection_name, i.credentials FROM store_integrations i
+      WHERE i.store_id=o.store_id AND i.provider=o.source AND i.type IN ('store', 'webhook')
+        AND (i.id=o.integration_id OR (o.integration_id IS NULL
+          AND (o.magasin_id IS NULL OR i.magasin_id=o.magasin_id
+            OR (o.magasin_id=o.store_id AND i.magasin_id IS NULL))))
+        AND (i.magasin_id IS NULL OR i.magasin_id=account.id OR EXISTS (
+          SELECT 1 FROM stores owned WHERE owned.id=i.magasin_id AND owned.owner_id=account.owner_id))
+      LIMIT 2
+    ) integration ON true
+    LEFT JOIN stores integration_magasin ON integration_magasin.id=integration.magasin_id
     WHERE o.store_id=$1 AND o.id=$2`, [storeId, orderId]);
-  return result.rows[0]?.name ?? null;
+  const row = result.rows[0];
+  if (!row || (row.magasin_id != null && row.valid_magasin_id == null)) return null;
+  const cleanName = (value: unknown) => typeof value === "string" ? value.trim() || null : null;
+  // An explicitly assigned child boutique is authoritative.
+  if (row.valid_magasin_id && row.valid_magasin_id !== storeId && row.integration_id == null) return cleanName(row.magasin_name);
+  if (result.rows.length === 1 && row.valid_integration_id) {
+    const configuredShop = cleanName(row.integration_magasin_name);
+    if (configuredShop && configuredShop !== cleanName(row.account_name)) return configuredShop;
+    const connectionName = cleanName(row.connection_name);
+    if (connectionName && !/^(?:woocommerce|wordpress|shopify|youcan|lightfunnels|storeep|magento|google sheets|connection|connexion|boutique(?: youcan)?)(?:\s+[-—]?\s*\d+)?$/i.test(connectionName)) return connectionName;
+    // Older WooCommerce API connections saved their website but no name.
+    try {
+      const credentials = JSON.parse(row.credentials || "{}");
+      const site = credentials.storeUrl || credentials.youcanShopDomain || credentials.shopDomain;
+      if (typeof site === "string" && site.trim()) {
+        const url = new URL(site.includes("://") ? site : "https://" + site);
+        if (/^https?:$/.test(url.protocol)) return url.hostname.replace(/^www\./i, "");
+      }
+    } catch { /* Missing or malformed integration metadata. */ }
+    if (configuredShop) return configuredShop;
+  }
+  if (row.valid_magasin_id && row.valid_magasin_id !== storeId) return cleanName(row.magasin_name);
+  if (row.integration_id != null && !row.valid_integration_id) return null;
+  if (row.valid_magasin_id === storeId || (!row.has_other_shops && result.rows.length === 1)
+      || ["manual", "whatsapp"].includes(row.source)) return cleanName(row.account_name);
+  return null;
 }
 
 export function orderProductPreviewUrl(storeId: number, orderId: number, productId: number): string | null {

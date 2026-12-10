@@ -142,6 +142,7 @@ async function syncOneSpreadsheet(conn: any) {
         const order = await storage.createOrder({
           storeId,
           magasinId:       conn.magasinId ?? null,
+          integrationId:   conn.id,
           orderNumber,
           customerName:    name,
           customerPhone:   phone,

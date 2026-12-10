@@ -165,6 +165,7 @@ export async function syncOnePublicSheet(conn: any) {
         const order = await (storage as any).createOrder({
           storeId:         conn.storeId,
           magasinId:       conn.magasinId ?? null,
+          integrationId:   conn.id,
           orderNumber:     ref,
           customerName:    name,
           customerPhone:   phone,

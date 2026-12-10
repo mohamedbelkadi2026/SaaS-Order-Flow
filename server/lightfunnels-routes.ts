@@ -234,7 +234,7 @@ export function registerLightfunnelsRoutes(app:Express) {
         rawProductName:String(it.title||"Produit"),sku:String(it.sku||""),
       }));
       const order=await storage.createOrder({
-        storeId:entry.storeId,magasinId:entry.magasinId,orderNumber,
+        storeId:entry.storeId,magasinId:entry.magasinId,integrationId:entry.id,orderNumber,
         customerName:String(o.customer?.full_name||[address.first_name,address.last_name].filter(Boolean).join(" ")||"Client"),
         customerPhone:phone,customerCity:city,customerAddress:[address.line1,address.line2].filter(Boolean).join(" "),
         totalPrice:Math.round((Number(o.total)||0)*100),productCost:0,shippingCost:0,adSpend:0,
