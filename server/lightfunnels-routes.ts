@@ -3,7 +3,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { and, eq } from "drizzle-orm";
 import { db } from "./db";
 import { storeIntegrations } from "@shared/schema";
-import { encrypt } from "./crypto";
+import { encrypt, decrypt } from "./crypto";
 import { storage } from "./storage";
 
 const CLIENT_ID = () => process.env.LIGHTFUNNELS_CLIENT_ID || "";
@@ -50,15 +50,22 @@ async function listRemoteStores(accessToken:string):Promise<{id:string;name:stri
     .map((row:any)=>({id:String(row.uid||row.id),name:String(row.name||row.uid||row.id),domain:String(row.defaultDomain||"")}));
 }
 async function currentAccessToken(entry:typeof storeIntegrations.$inferSelect):Promise<string> {
-  const {decrypt}=await import("./crypto");
-  if(entry.oauthAccessToken&&entry.oauthExpiresAt&&new Date(entry.oauthExpiresAt).getTime()>Date.now()+120000) return decrypt(entry.oauthAccessToken);
-  if(!entry.oauthRefreshToken) throw new Error("Reconnectez Lightfunnels : session expirée");
-  const tokens=await tokenGrant({grant_type:"refresh_token",refresh_token:decrypt(entry.oauthRefreshToken)});
-  await db.update(storeIntegrations).set({
-    oauthAccessToken:encrypt(tokens.access_token),oauthRefreshToken:encrypt(tokens.refresh_token),
-    oauthExpiresAt:new Date(Date.now()+(Number(tokens.expires_in)||7200)*1000),
-  }).where(eq(storeIntegrations.id,entry.id));
-  return tokens.access_token;
+  // Refresh tokens are single-use. Lock this connection and re-read it:
+  // two simultaneous store requests must never rotate the same refresh token.
+  return db.transaction(async tx => {
+    const [current]=await tx.select().from(storeIntegrations).where(and(
+      eq(storeIntegrations.id,entry.id),eq(storeIntegrations.storeId,entry.storeId),
+      eq(storeIntegrations.provider,"lightfunnels"),
+    )).for("update");
+    if(!current?.oauthRefreshToken) throw new Error("Reconnectez Lightfunnels : session expirée");
+    if(current.oauthAccessToken&&current.oauthExpiresAt&&new Date(current.oauthExpiresAt).getTime()>Date.now()+120000) return decrypt(current.oauthAccessToken);
+    const tokens=await tokenGrant({grant_type:"refresh_token",refresh_token:decrypt(current.oauthRefreshToken)});
+    await tx.update(storeIntegrations).set({
+      oauthAccessToken:encrypt(tokens.access_token),oauthRefreshToken:encrypt(tokens.refresh_token),
+      oauthExpiresAt:new Date(Date.now()+(Number(tokens.expires_in)||7200)*1000),
+    }).where(eq(storeIntegrations.id,current.id));
+    return tokens.access_token;
+  });
 }
 function selectedRemoteStore(entry:typeof storeIntegrations.$inferSelect):string {
   try { const data=JSON.parse(entry.credentials||"{}");return typeof data.lightfunnelsStoreId==="string"?data.lightfunnelsStoreId:""; }
@@ -101,7 +108,7 @@ export function registerLightfunnelsRoutes(app:Express) {
     const url=new URL("https://app.lightfunnels.com/admin/oauth");
     url.searchParams.set("client_id",CLIENT_ID());
     url.searchParams.set("redirect_uri",CALLBACK());
-    url.searchParams.set("scope","orders,products,customers,funnels");
+    url.searchParams.set("scope","orders,products,customers,stores,funnels_2");
     url.searchParams.set("state",payload+"."+sign(payload));
     return res.json({url:url.toString()});
   });
@@ -155,11 +162,11 @@ export function registerLightfunnelsRoutes(app:Express) {
       return res.json({stores});
     } catch(err:any) {
       const reason=String(err?.message||"");
-      if(/don't have access|access to this resource|permission|unauthori[sz]ed|forbidden/i.test(reason)) {
-        console.warn("[LIGHTFUNNELS] stores: missing funnels OAuth scope; reauthorization required");
+      if(/don't have access|access to this resource|permission|unauthori[sz]ed|forbidden|HTTP (401|403)/i.test(reason)) {
+        console.warn("[LIGHTFUNNELS] stores: missing stores OAuth scope; reauthorization required");
         return res.status(403).json({
-          code:"LIGHTFUNNELS_FUNNELS_SCOPE_REQUIRED",
-          message:"Lightfunnels refuse l'accès aux boutiques. Reconnectez Lightfunnels pour autoriser la nouvelle permission « funnels » (accès aux boutiques).",
+          code:"LIGHTFUNNELS_STORES_SCOPE_REQUIRED",
+          message:"Lightfunnels refuse l'accès aux boutiques. Reconnectez Lightfunnels pour autoriser la nouvelle permission « stores » (accès aux boutiques).",
         });
       }
       console.error("[LIGHTFUNNELS] list stores",reason);
@@ -205,9 +212,12 @@ export function registerLightfunnelsRoutes(app:Express) {
     const id=Number(req.params.id);
     if(!Number.isInteger(id)||id<=0||!CLIENT_SECRET()) return res.sendStatus(404);
     const signature=String(req.headers["lightfunnels-hmac"]||"");
-    const original=req.rawBody instanceof Buffer?req.rawBody:Buffer.from(JSON.stringify(req.body));
-    const computed=createHmac("sha256",CLIENT_SECRET()).update(original).digest("base64");
-    if(!equal(signature,computed)) return res.sendStatus(403);
+    if(!signature||!req.body||typeof req.body!=="object") return res.sendStatus(403);
+    // Lightfunnels documents signing JSON.stringify(body). Also accept exact
+    // raw bytes for senders that sign the wire representation.
+    const serialized=Buffer.from(JSON.stringify(req.body));
+    const candidates=req.rawBody instanceof Buffer?[req.rawBody,serialized]:[serialized];
+    if(!candidates.some(body=>equal(signature,createHmac("sha256",CLIENT_SECRET()).update(body).digest("base64")))) return res.sendStatus(403);
     const entry=(await db.select().from(storeIntegrations).where(eq(storeIntegrations.id,id)))[0];
     if(!entry||entry.provider!=="lightfunnels"||entry.isActive!==1) return res.sendStatus(404);
     const o=req.body?.node;
@@ -226,8 +236,10 @@ export function registerLightfunnelsRoutes(app:Express) {
     try {
       if(await storage.getOrderByNumber(entry.storeId,orderNumber)) return res.json({received:true,duplicate:true});
       if((await storage.checkPaywall(entry.storeId)).isBlocked) return res.sendStatus(429);
-      const address=o.shipping_address||o.billing_address||{};
-      const phone=String(o.phone||address.phone||o.billing_address?.phone||"");
+      const billing=o.billing_address||{};
+      const shipping=o.shipping_address||{};
+      const address={...billing,...Object.fromEntries(Object.entries(shipping).filter(([,v])=>v!=null&&String(v).trim()!==""))};
+      const phone=String(o.phone||address.phone||"");
       const city=String(address.city||"");
       const items=(Array.isArray(o.items)?o.items:[]).map((it:any)=>({
         productId:null,quantity:Math.max(1,Number(it.quantity)||1),price:Math.round((Number(it.price)||0)*100),
