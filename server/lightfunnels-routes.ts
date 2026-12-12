@@ -49,6 +49,57 @@ async function listRemoteStores(accessToken:string):Promise<{id:string;name:stri
     .filter((row:any)=>typeof (row?.uid||row?.id)==="string"&&(row.uid||row.id))
     .map((row:any)=>({id:String(row.uid||row.id),name:String(row.name||row.uid||row.id),domain:String(row.defaultDomain||"")}));
 }
+type LightfunnelsSource = "store" | "funnel";
+type RemoteSource = { id: string; name: string; domain: string };
+
+async function listRemoteFunnels(accessToken: string, selectedId?: string): Promise<RemoteSource[]> {
+  const funnels = new Map<string, RemoteSource>();
+  const seenCursors = new Set<string>();
+  let after: string | null = null;
+  do {
+    const response: Response = await fetch(GQL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: `query TajerGrowLightfunnelsFunnels($after: String) {
+          funnels(query: "order_by:id order_dir:desc", first: 25, after: $after) {
+            edges { node { uid name } }
+            pageInfo { hasNextPage endCursor }
+          }
+        }`,
+        variables: { after },
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error(`Lightfunnels funnels HTTP ${response.status}`);
+    const result: {
+      errors?: { message?: string }[];
+      data?: { funnels?: {
+        edges: ({ node?: { uid?: string; name?: string } } | null)[];
+        pageInfo: { hasNextPage: boolean; endCursor: string | null };
+      } };
+    } = await response.json();
+    if (result.errors?.length) throw new Error(String(result.errors[0]?.message || "Funnels query failed"));
+    const page = result.data?.funnels;
+    if (!Array.isArray(page?.edges) || typeof page.pageInfo?.hasNextPage !== "boolean") {
+      throw new Error("Lightfunnels returned no funnels list");
+    }
+
+    for (const edge of page.edges) {
+      const node = edge?.node;
+      if (typeof node?.uid !== "string" || !node.uid) continue;
+      const funnel = { id: node.uid, name: String(node.name || node.uid), domain: "" };
+      if (node.uid === selectedId) return [funnel];
+      if (!selectedId) funnels.set(node.uid, funnel);
+    }
+    after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+    if (page.pageInfo.hasNextPage && (!after || seenCursors.has(after))) {
+      throw new Error("Lightfunnels returned an invalid funnels page cursor");
+    }
+    if (after) seenCursors.add(after);
+  } while (after);
+  return Array.from(funnels.values());
+}
 async function currentAccessToken(entry:typeof storeIntegrations.$inferSelect):Promise<string> {
   // Refresh tokens are single-use. Lock this connection and re-read it:
   // two simultaneous store requests must never rotate the same refresh token.
@@ -67,9 +118,19 @@ async function currentAccessToken(entry:typeof storeIntegrations.$inferSelect):P
     return tokens.access_token;
   });
 }
-function selectedRemoteStore(entry:typeof storeIntegrations.$inferSelect):string {
-  try { const data=JSON.parse(entry.credentials||"{}");return typeof data.lightfunnelsStoreId==="string"?data.lightfunnelsStoreId:""; }
-  catch {return "";}
+function selectedRemote(entry: typeof storeIntegrations.$inferSelect): { kind: LightfunnelsSource; id: string } | null {
+  try {
+    const credentials = JSON.parse(entry.credentials || "{}");
+    if (typeof credentials?.lightfunnelsFunnelId === "string" && credentials.lightfunnelsFunnelId) {
+      return { kind: "funnel", id: credentials.lightfunnelsFunnelId };
+    }
+    if (typeof credentials?.lightfunnelsStoreId === "string" && credentials.lightfunnelsStoreId) {
+      return { kind: "store", id: credentials.lightfunnelsStoreId };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 export function registerLightfunnelsRoutes(app:Express) {
   app.get("/api/lightfunnels/status",async(req:any,res)=>{
@@ -89,10 +150,10 @@ export function registerLightfunnelsRoutes(app:Express) {
     }
     return res.json({configured:!!(CLIENT_ID()&&CLIENT_SECRET()&&process.env.SESSION_SECRET),connections:visible.map(r=>({
       id:r.id,magasinId:r.magasinId,
-      state:r.isActive===1&&!!selectedRemoteStore(r)?"connected":r.oauthRefreshToken?"select_store":"reauthorize",
-      connected:r.isActive===1&&!!r.oauthRefreshToken&&!!selectedRemoteStore(r),
+      state:r.isActive===1&&!!selectedRemote(r)?"connected":r.oauthRefreshToken?"select_store":"reauthorize",
+      connected:r.isActive===1&&!!r.oauthRefreshToken&&!!selectedRemote(r),
       canSelectStore:!!r.oauthRefreshToken,
-      remoteStoreId:selectedRemoteStore(r)||null,name:r.connectionName,
+      remoteStoreId:selectedRemote(r)?.kind === "store" ? selectedRemote(r)?.id : null,name:r.connectionName,
     }))});
   });
   app.post("/api/lightfunnels/connect",async(req:any,res)=>{
@@ -133,7 +194,7 @@ export function registerLightfunnelsRoutes(app:Express) {
       // Never overwrite an active boutique when a user starts another OAuth
       // connection. One Lightfunnels account can host many boutiques, and the
       // previous mapping must remain active until the new selection is complete.
-      const values={oauthAccessToken:encrypt(auth.access_token),oauthRefreshToken:encrypt(auth.refresh_token),oauthExpiresAt:new Date(Date.now()+(Number(auth.expires_in)||7200)*1000),isActive:0,connectionName:"Lightfunnels — boutique à sélectionner"};
+      const values={oauthAccessToken:encrypt(auth.access_token),oauthRefreshToken:encrypt(auth.refresh_token),oauthExpiresAt:new Date(Date.now()+(Number(auth.expires_in)||7200)*1000),isActive:0,connectionName:"Lightfunnels — source à sélectionner"};
       const pendingRows=await db.select().from(storeIntegrations).where(and(eq(storeIntegrations.storeId,state.storeId),eq(storeIntegrations.provider,"lightfunnels")));
       // Reuse a prior unfinished attempt for the same destination instead
       // of adding a new "À reconnecter" row for every OAuth retry.
@@ -144,69 +205,104 @@ export function registerLightfunnelsRoutes(app:Express) {
       } else {
         await db.insert(storeIntegrations).values({storeId:state.storeId,magasinId:state.magasinId??null,type:"store",provider:"lightfunnels",credentials:"{}",...values});
       }
-      // OAuth authorizes an account, NOT a specific boutique. Keep the
-      // integration inactive until the user explicitly selects a Lightfunnels
-      // Store ID and we verify that the authorized account owns that store.
-      // Do not register the account-wide webhook yet.
+      // Keep the integration inactive until an authorized source is selected.
       return res.redirect("/integrations?lightfunnels=select_store");
     }catch(err:any){console.error("[LIGHTFUNNELS] OAuth/setup:",err?.message);return res.redirect("/integrations?lightfunnels=error");}
   });
-  const getAuthorizedLightfunnelsStores = async(req:any,res:any) => {
+  const getAuthorizedLightfunnelsSources = (kind: LightfunnelsSource) => async(req:any,res:any) => {
     if(!req.isAuthenticated?.()) return res.sendStatus(401);
     const id=Number(req.params.id);
     if(!Number.isInteger(id)||id<=0) return res.sendStatus(400);
     const entry=(await db.select().from(storeIntegrations).where(eq(storeIntegrations.id,id)))[0];
     if(!entry||entry.provider!=="lightfunnels"||entry.storeId!==req.user.storeId||!entry.oauthRefreshToken) return res.sendStatus(404);
     try {
-      const stores=await listRemoteStores(await currentAccessToken(entry));
-      return res.json({stores});
+      const access = await currentAccessToken(entry);
+      if (kind === "funnel") return res.json({ funnels: await listRemoteFunnels(access) });
+      return res.json({ stores: await listRemoteStores(access) });
     } catch(err:any) {
       const reason=String(err?.message||"");
-      if(/don't have access|access to this resource|permission|unauthori[sz]ed|forbidden|HTTP (401|403)/i.test(reason)) {
-        console.warn("[LIGHTFUNNELS] stores: missing stores OAuth scope; reauthorization required");
+      const label = kind === "funnel" ? "funnels" : "boutiques";
+      const scope = kind === "funnel" ? "funnels_2" : "stores";
+      if (/don't have access|access to this resource|permission|unauthori[sz]ed|forbidden|HTTP (401|403)/i.test(reason)) {
         return res.status(403).json({
-          code:"LIGHTFUNNELS_STORES_SCOPE_REQUIRED",
-          message:"Lightfunnels refuse l'accès aux boutiques. Reconnectez Lightfunnels pour autoriser la nouvelle permission « stores » (accès aux boutiques).",
+          code: kind === "funnel" ? "LIGHTFUNNELS_FUNNELS_SCOPE_REQUIRED" : "LIGHTFUNNELS_STORES_SCOPE_REQUIRED",
+          message: `Lightfunnels refuse l'accès aux ${label}. Reconnectez votre compte pour autoriser « ${scope} ».`,
         });
       }
-      console.error("[LIGHTFUNNELS] list stores",reason);
-      return res.status(502).json({message:"Impossible de charger les boutiques Lightfunnels : "+reason});
+      console.error("[LIGHTFUNNELS] list sources", kind, reason);
+      return res.status(502).json({ message: `Impossible de charger les ${label} Lightfunnels.` });
     }
   };
   // Prefer POST for the store selector: some PWA/CDN navigation fallbacks
   // incorrectly answer uncached GETs with index.html (HTTP 200).
   // Both verbs remain authenticated and tenant-scoped.
-  app.get("/api/lightfunnels/stores/:id", getAuthorizedLightfunnelsStores);
-  app.post("/api/lightfunnels/stores/:id", getAuthorizedLightfunnelsStores);
+  app.get("/api/lightfunnels/stores/:id", getAuthorizedLightfunnelsSources("store"));
+  app.post("/api/lightfunnels/stores/:id", getAuthorizedLightfunnelsSources("store"));
+  app.post("/api/lightfunnels/funnels/:id", getAuthorizedLightfunnelsSources("funnel"));
   app.post("/api/lightfunnels/select-store",async(req:any,res)=>{
     if(!req.isAuthenticated?.()) return res.sendStatus(401);
     const id=Number(req.body?.integrationId);
-    const remoteStoreId=typeof req.body?.remoteStoreId==="string"?req.body.remoteStoreId.trim():"";
-    if(!Number.isInteger(id)||id<=0||!remoteStoreId||remoteStoreId.length>150) return res.sendStatus(400);
-    const entry=(await db.select().from(storeIntegrations).where(eq(storeIntegrations.id,id)))[0];
-    if(!entry||entry.provider!=="lightfunnels"||entry.storeId!==req.user.storeId||!entry.oauthRefreshToken) return res.sendStatus(404);
-    // Do not silently change an already live mapping; reconnecting requires
-    // deactivation and explicit confirmation.
-    if(entry.isActive===1&&selectedRemoteStore(entry)&&selectedRemoteStore(entry)!==remoteStoreId)
-      return res.status(409).json({message:"Déconnectez cette boutique avant de changer de store Lightfunnels."});
+    const kind: LightfunnelsSource = req.body?.sourceKind === "funnel" ? "funnel" : "store";
+    if (req.body?.sourceKind !== undefined && req.body.sourceKind !== kind) return res.sendStatus(400);
+    const requestedId = kind === "funnel" ? req.body?.remoteFunnelId : req.body?.remoteStoreId;
+    const remoteId = typeof requestedId === "string" ? requestedId.trim() : "";
+    if (!Number.isInteger(id) || id <= 0 || !remoteId || remoteId.length > 150) return res.sendStatus(400);
+    const [entry] = await db.select().from(storeIntegrations).where(eq(storeIntegrations.id, id));
+    if (!entry || entry.provider !== "lightfunnels" || entry.storeId !== req.user.storeId || !entry.oauthRefreshToken) return res.sendStatus(404);
+
+    const current = selectedRemote(entry);
+    if (entry.isActive === 1 && (current?.kind !== kind || current.id !== remoteId)) {
+      return res.status(409).json({ message: "Déconnectez la source avant de la modifier." });
+    }
+
     try {
-      const access=await currentAccessToken(entry);
-      const remoteStores=await listRemoteStores(access);
-      const remote=remoteStores.find(v=>v.id===remoteStoreId);
-      if(!remote) return res.status(403).json({message:"Cette boutique n'appartient pas au compte Lightfunnels autorisé."});
-      const others=await db.select().from(storeIntegrations).where(and(eq(storeIntegrations.storeId,entry.storeId),eq(storeIntegrations.provider,"lightfunnels")));
-      if(others.some(o=>o.id!==entry.id&&o.isActive===1&&selectedRemoteStore(o)===remoteStoreId))
-        return res.status(409).json({message:"Cette boutique Lightfunnels est déjà connectée à un autre magasin TajerGrow."});
-      // Register the account-wide webhook only after remote-store validation.
-      // The handler rejects all other store_id values before saving an order.
-      if(entry.isActive!==1) await registerWebhook(access,"https://www.tajergrow.com/api/lightfunnels/webhook/"+entry.id);
-      await db.update(storeIntegrations).set({
-        credentials:JSON.stringify({lightfunnelsStoreId:remote.id,lightfunnelsStoreName:remote.name}),
-        connectionName:"Lightfunnels — "+remote.name,
-        isActive:1,
-      }).where(eq(storeIntegrations.id,entry.id));
-      return res.json({ok:true,storeName:remote.name});
-    } catch(err:any) { console.error("[LIGHTFUNNELS] select store",err.message);return res.status(502).json({message:"Échec de connexion Lightfunnels : "+err.message}); }
+      const access = await currentAccessToken(entry);
+      const sources = kind === "funnel" ? await listRemoteFunnels(access, remoteId) : await listRemoteStores(access);
+      const remote = sources.find(source => source.id === remoteId);
+      if (!remote) return res.status(403).json({ message: "Cette source n’appartient pas au compte Lightfunnels autorisé." });
+
+      const result = await db.transaction(async tx => {
+        const connections = await tx.select().from(storeIntegrations).where(and(
+          eq(storeIntegrations.storeId, entry.storeId), eq(storeIntegrations.provider, "lightfunnels"),
+        )).orderBy(storeIntegrations.id).for("update");
+        const fresh = connections.find(connection => connection.id === entry.id);
+        if (!fresh?.oauthRefreshToken) return { status: 404 };
+        if (fresh.oauthRefreshToken !== entry.oauthRefreshToken && fresh.oauthAccessToken
+          && decrypt(fresh.oauthAccessToken) !== access) {
+          return { status: 409, message: "L’autorisation a changé. Rechargez la page et réessayez." };
+        }
+        if (fresh.isActive === 1) {
+          const selected = selectedRemote(fresh);
+          if (selected?.kind !== kind || selected.id !== remoteId) {
+            return { status: 409, message: "Déconnectez la source avant de la modifier." };
+          }
+          return { ok: true, storeName: remote.name };
+        }
+
+        if (connections.some(other => {
+          const selected = selectedRemote(other);
+          return other.id !== entry.id && other.isActive === 1 && selected?.kind === kind && selected.id === remoteId;
+        })) {
+          return { status: 409, message: "Cette source Lightfunnels est déjà connectée à TajerGrow." };
+        }
+
+        await registerWebhook(access, "https://www.tajergrow.com/api/lightfunnels/webhook/" + entry.id);
+        const credentials = kind === "funnel"
+          ? { lightfunnelsFunnelId: remote.id, lightfunnelsFunnelName: remote.name }
+          : { lightfunnelsStoreId: remote.id, lightfunnelsStoreName: remote.name };
+        await tx.update(storeIntegrations).set({
+          credentials: JSON.stringify(credentials),
+          connectionName: kind === "funnel" ? "Lightfunnels — Funnel : " + remote.name : "Lightfunnels — " + remote.name,
+          isActive: 1,
+        }).where(eq(storeIntegrations.id, entry.id));
+        return { ok: true, storeName: remote.name };
+      });
+      if (result.status) return res.status(result.status).json({ message: result.message });
+      return res.json(result);
+    } catch (err: any) {
+      console.error("[LIGHTFUNNELS] select source", kind, err.message);
+      return res.status(502).json({ message: "Échec de connexion Lightfunnels : " + err.message });
+    }
   });
   app.post("/api/lightfunnels/webhook/:id",async(req:any,res)=>{
     const id=Number(req.params.id);
@@ -222,16 +318,16 @@ export function registerLightfunnelsRoutes(app:Express) {
     if(!entry||entry.provider!=="lightfunnels"||entry.isActive!==1) return res.sendStatus(404);
     const o=req.body?.node;
     if(!o?.id||!o?.name) return res.sendStatus(400);
-    // IMPORTANT: createWebhook is account-wide. An authenticated account may
-    // contain multiple Lightfunnels boutiques. Refuse all events not belonging
-    // to the explicitly selected remote store before any order/agent writes.
-    const allowedStoreId=selectedRemoteStore(entry);
-    const incomingStoreId=typeof o.store_id==="string"?o.store_id:"";
-    if(!allowedStoreId||!incomingStoreId) {
-      console.warn("[LIGHTFUNNELS] Webhook ignored: connection not scoped or missing store_id", {integrationId:id});
-      return res.status(200).json({received:true,ignored:true,reason:"store_not_identified"});
+    // The webhook is account-wide. Match only the explicitly authorized source.
+    const source = selectedRemote(entry);
+    const incomingId = source?.kind === "funnel" ? o.funnel_id : o.store_id;
+    const kind = source?.kind || "store";
+    if (!source || typeof incomingId !== "string" || !incomingId) {
+      return res.json({ received: true, ignored: true, reason: `${kind}_not_identified` });
     }
-    if(incomingStoreId!==allowedStoreId) return res.status(200).json({received:true,ignored:true,reason:"other_lightfunnels_store"});
+    if (incomingId !== source.id) {
+      return res.json({ received: true, ignored: true, reason: `other_lightfunnels_${kind}` });
+    }
     const orderNumber="LF-"+String(o.id).slice(0,80);
     try {
       if(await storage.getOrderByNumber(entry.storeId,orderNumber)) return res.json({received:true,duplicate:true});
