@@ -1683,16 +1683,19 @@ function WebhookTab({ platform, webhookKey, stores, origin }: { platform: Platfo
 }
 
 // Native Lightfunnels OAuth2 integration (no unsigned manual webhook shortcuts).
+type LightfunnelsSourceKind = "store" | "funnel";
+
 function LightfunnelsTab({ stores }: { stores: any[] }) {
   const { toast } = useToast();
   const [magasinId, setMagasinId] = useState<string>("none");
   const [connecting, setConnecting] = useState(false);
-  const [remoteStores, setRemoteStores] = useState<Record<number, {id:string;name:string;domain:string}[]>>({});
-  const [selectedRemotes, setSelectedRemotes] = useState<Record<number,string>>({});
-  const [storeLoading, setStoreLoading] = useState<number | null>(null);
+  const [sourceKinds, setSourceKinds] = useState<Record<number, LightfunnelsSourceKind>>({});
+  const [remoteSources, setRemoteSources] = useState<Record<string, { id: string; name: string; domain: string }[]>>({});
+  const [selectedRemotes, setSelectedRemotes] = useState<Record<string, string>>({});
+  const [sourcesLoading, setSourcesLoading] = useState<Record<string, boolean>>({});
   const [storeSaving, setStoreSaving] = useState<number | null>(null);
   const attemptedStoreLoads = useRef(new Set<number>());
-  const [storeErrors, setStoreErrors] = useState<Record<number,string>>({});
+  const [storeErrors, setStoreErrors] = useState<Record<string, string>>({});
 
   const { data, isLoading, refetch } = useQuery<{
     configured: boolean;
@@ -1712,74 +1715,84 @@ function LightfunnelsTab({ stores }: { stores: any[] }) {
     if (!result) return;
     toast({
       title: result === "select_store" ? "Autorisation Lightfunnels reçue" : result === "connected" ? "Lightfunnels connectée ✅" : "Connexion Lightfunnels incomplète",
-      description: result === "select_store" ? "Sélectionnez maintenant la boutique Lightfunnels exacte dans la liste ci-dessous, puis cliquez sur Activer." : result === "webhook_error" ? "Webhook non enregistré : reconnectez votre boutique." : result === "connected" ? "Les nouvelles commandes confirmées seront importées automatiquement." : "Vérifiez les paramètres OAuth et réessayez.",
+      description: result === "select_store" ? "Choisissez une boutique ou un funnel Lightfunnels dans la liste, puis cliquez sur Activer." : result === "webhook_error" ? "Webhook non enregistré : reconnectez votre boutique." : result === "connected" ? "Les nouvelles commandes confirmées seront importées automatiquement." : "Vérifiez les paramètres OAuth et réessayez.",
       variant: result === "connected" || result === "select_store" ? "default" : "destructive",
     });
     window.history.replaceState(null, "", window.location.pathname);
     void refetch();
   }, [refetch, toast]);
-  const loadLightfunnelsStores = async (id: number) => {
-    setStoreErrors(previous => ({...previous, [id]: ""}));
-    setStoreLoading(id);
+  const loadLightfunnelsSources = async (id: number, kind: LightfunnelsSourceKind) => {
+    const key = `${id}:${kind}`;
+    const resource = kind === "funnel" ? "funnels" : "stores";
+    const label = kind === "funnel" ? "funnels" : "boutiques";
+    setStoreErrors(previous => ({ ...previous, [key]: "" }));
+    setSourcesLoading(previous => ({ ...previous, [key]: true }));
     try {
-      const response = await fetch("/api/lightfunnels/stores/" + id, {
+      const response = await fetch(`/api/lightfunnels/${resource}/${id}`, {
         method: "POST",
         credentials: "include",
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         body: "{}",
         cache: "no-store",
       });
-      const contentType = response.headers.get("content-type") || "";
-      // The hosting/CDN might return the site's HTML fallback or a login page
-      // instead of JSON. Explain the real problem rather than displaying
-      // "Unexpected token '<'" from response.json().
-      if (!contentType.toLowerCase().includes("application/json")) {
-        throw new Error(
-          response.status === 401 || response.status === 403
-            ? "Votre session a expiré. Reconnectez-vous à TajerGrow."
-            : `Le serveur a renvoyé une page HTML au lieu de l'API Lightfunnels (HTTP ${response.status}). Vérifiez le dernier déploiement Railway et les règles Cloudflare sur /api/lightfunnels/.`
-        );
+      if (!response.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+        throw new Error(response.status === 401 || response.status === 403
+          ? "Votre session a expiré. Reconnectez-vous à TajerGrow."
+          : `Impossible de charger les ${label} Lightfunnels (HTTP ${response.status}).`);
       }
+
       const data = await response.json();
-      if (!response.ok) throw new Error(data.message || `Impossible de charger les boutiques (HTTP ${response.status})`);
-      if (!Array.isArray(data.stores)) throw new Error("Réponse des boutiques Lightfunnels invalide.");
-      setRemoteStores(previous => ({...previous,[id]:data.stores}));
-      setSelectedRemotes(previous => data.stores.some((store: {id:string}) => store.id === previous[id]) ? previous : {...previous, [id]: ""});
-      if (data.stores.length === 0) {
-        setStoreErrors(previous => ({...previous, [id]: "Aucune boutique Lightfunnels trouvée pour ce compte. Vérifiez le compte autorisé ou reconnectez-vous avec les permissions nécessaires."}));
+      if (!response.ok) throw new Error(data.message || `Impossible de charger les ${label} (HTTP ${response.status}).`);
+      const sources: { id: string; name: string; domain: string }[] = data[resource];
+      if (!Array.isArray(sources)) throw new Error(`Réponse des ${label} Lightfunnels invalide.`);
+      setRemoteSources(previous => ({ ...previous, [key]: sources }));
+      setSelectedRemotes(previous => sources.some(source => source.id === previous[key])
+        ? previous
+        : { ...previous, [key]: "" });
+      if (!sources.length) {
+        const message = kind === "store"
+          ? "Aucune boutique trouvée. Si vous utilisez des funnels, sélectionnez « Funnel (sans boutique) »."
+          : "Aucun funnel trouvé pour le compte Lightfunnels autorisé.";
+        setStoreErrors(previous => ({ ...previous, [key]: message }));
       }
-    } catch(err:any) {
-      setStoreErrors(previous => ({...previous, [id]: err.message || "Impossible de charger les boutiques."}));
-      toast({title:"Lightfunnels",description:err.message,variant:"destructive"});
-    } finally {setStoreLoading(null);}
+    } catch (error: any) {
+      setRemoteSources(previous => ({ ...previous, [key]: [] }));
+      setStoreErrors(previous => ({ ...previous, [key]: error.message }));
+    } finally {
+      setSourcesLoading(previous => ({ ...previous, [key]: false }));
+    }
   };
-  // OAuth completed: discover the remote stores without forcing a second manual click.
-  // Only attempt once per pending connection. The button still allows explicit retry.
+
   useEffect(() => {
     for (const connection of data?.connections || []) {
       if (connection.canSelectStore && !connection.connected && !attemptedStoreLoads.current.has(connection.id)) {
         attemptedStoreLoads.current.add(connection.id);
-        void loadLightfunnelsStores(connection.id);
+        void loadLightfunnelsSources(connection.id, "store");
       }
     }
   }, [data?.connections]);
 
-  const chooseLightfunnelsStore = async (integrationId:number) => {
-    const remoteStoreId=selectedRemotes[integrationId];
-    if(!remoteStoreId) {toast({title:"Choisissez une boutique Lightfunnels",variant:"destructive"});return;}
+  const chooseLightfunnelsSource = async (integrationId: number, kind: LightfunnelsSourceKind) => {
+    const remoteId = selectedRemotes[`${integrationId}:${kind}`];
+    if (!remoteId) return;
     setStoreSaving(integrationId);
     try {
-      const response=await fetch("/api/lightfunnels/select-store",{
-        method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({integrationId,remoteStoreId}),
+      const source = kind === "funnel" ? { remoteFunnelId: remoteId } : { remoteStoreId: remoteId };
+      const response = await fetch("/api/lightfunnels/select-store", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ integrationId, sourceKind: kind, ...source }),
       });
-      const result=await response.json();
-      if(!response.ok) throw new Error(result.message || "Connexion impossible");
-      toast({title:"Boutique Lightfunnels connectée ✅",description:result.storeName+" → TajerGrow"});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "Connexion impossible");
+      toast({ title: kind === "funnel" ? "Funnel Lightfunnels connecté" : "Boutique Lightfunnels connectée", description: result.storeName + " → TajerGrow" });
       void refetch();
-    } catch(err:any) {
-      toast({title:"Connexion refusée",description:err.message,variant:"destructive"});
-    } finally {setStoreSaving(null);}
+    } catch (error: any) {
+      toast({ title: "Connexion refusée", description: error.message, variant: "destructive" });
+    } finally {
+      setStoreSaving(null);
+    }
   };
   const disconnect = async (integrationId: number) => {
     if (!window.confirm("Déconnecter Lightfunnels ? Les commandes déjà importées seront conservées.")) return;
@@ -1816,7 +1829,7 @@ function LightfunnelsTab({ stores }: { stores: any[] }) {
     <div className="space-y-5 rounded-xl border p-5">
       <div>
         <h2 className="text-lg font-semibold">Lightfunnels — Intégration OAuth2</h2>
-        <p className="text-sm text-muted-foreground">Connectez votre boutique via Lightfunnels Partners. Les commandes sont importées au stade order/confirmed, après les upsells et downsells.</p>
+        <p className="text-sm text-muted-foreground">Connectez une boutique ou un funnel Lightfunnels. Les commandes sont importées au stade order/confirmed, après les upsells et downsells.</p>
       </div>
       {!isLoading && !data?.configured && (
         <div className="text-sm border border-amber-300 rounded-lg p-3 text-amber-800">
@@ -1838,44 +1851,60 @@ function LightfunnelsTab({ stores }: { stores: any[] }) {
         Connecter Lightfunnels
       </Button>
       <div className="space-y-2">
-        {data?.connections.map(connection => (
-          <div key={connection.id} className="space-y-3 border rounded-lg p-3 text-sm">
-            <div className="flex items-center gap-3">
-              <Badge variant={connection.connected ? "default" : "secondary"}>{connection.connected ? "Connectée" : connection.canSelectStore ? "Choisir la boutique" : "Autorisation OAuth nécessaire"}</Badge>
-              <span>{connection.name || "Lightfunnels"} — {connection.magasinId ? (stores.find((st:any) => st.id === connection.magasinId)?.name || "Magasin " + connection.magasinId) : "Compte principal"}</span>
-              {connection.connected && <Button variant="outline" size="sm" className="ml-auto" onClick={() => disconnect(connection.id)}>Déconnecter</Button>}
-            </div>
-            {!connection.connected && !connection.canSelectStore && (
-              <p className="text-xs text-amber-700">L'autorisation Lightfunnels n'a pas fourni de token actif. Cliquez sur « Connecter Lightfunnels » ci-dessus pour autoriser à nouveau le compte. Aucun ordre n'est importé depuis cette connexion.</p>
-            )}
-            {!connection.connected && connection.canSelectStore && (
-              <div className="space-y-2 rounded-md border bg-muted/20 p-3">
-                <p className="text-xs font-medium">Choisissez exactement la boutique Lightfunnels à importer dans ce magasin TajerGrow.</p>
-                <Button variant="outline" size="sm" disabled={storeLoading === connection.id} onClick={() => loadLightfunnelsStores(connection.id)}>
-                  {storeLoading === connection.id ? "Chargement..." : "Afficher les boutiques Lightfunnels"}
-                </Button>
-                {storeErrors[connection.id] && (
-                  <p role="alert" className="text-xs text-destructive">{storeErrors[connection.id]}</p>
-                )}
-                {remoteStores[connection.id] && remoteStores[connection.id].length > 0 && (
-                  <>
-                    <Select value={selectedRemotes[connection.id] || ""} onValueChange={value => setSelectedRemotes(p => ({...p,[connection.id]:value}))}>
-                      <SelectTrigger><SelectValue placeholder="Sélectionner une boutique précise" /></SelectTrigger>
-                      <SelectContent>
-                        {remoteStores[connection.id].map(remote => (
-                          <SelectItem key={remote.id} value={remote.id}>{remote.name}{remote.domain ? " — " + remote.domain : ""}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Button size="sm" disabled={!selectedRemotes[connection.id] || storeSaving === connection.id} onClick={() => chooseLightfunnelsStore(connection.id)}>
-                      {storeSaving === connection.id ? "Activation..." : "Activer cette boutique uniquement"}
-                    </Button>
-                  </>
-                )}
+        {data?.connections.map(connection => {
+          const kind = sourceKinds[connection.id] || "store";
+          const key = `${connection.id}:${kind}`;
+          const sources = remoteSources[key] || [];
+          return (
+            <div key={connection.id} className="space-y-3 border rounded-lg p-3 text-sm">
+              <div className="flex items-center gap-3">
+                <Badge variant={connection.connected ? "default" : "secondary"}>{connection.connected ? "Connectée" : connection.canSelectStore ? "Choisir la source" : "Autorisation OAuth nécessaire"}</Badge>
+                <span>{connection.name || "Lightfunnels"} — {connection.magasinId ? (stores.find((st:any) => st.id === connection.magasinId)?.name || "Magasin " + connection.magasinId) : "Compte principal"}</span>
+                {connection.connected && <Button variant="outline" size="sm" className="ml-auto" onClick={() => disconnect(connection.id)}>Déconnecter</Button>}
               </div>
-            )}
-          </div>
-        ))}
+              {!connection.connected && !connection.canSelectStore && (
+                <p className="text-xs text-amber-700">L'autorisation Lightfunnels n'a pas fourni de token actif. Cliquez sur « Connecter Lightfunnels » ci-dessus pour autoriser à nouveau le compte. Aucun ordre n'est importé depuis cette connexion.</p>
+              )}
+              {!connection.connected && connection.canSelectStore && (
+                <div className="space-y-2 rounded-md border bg-muted/20 p-3">
+                  <Label>Source Lightfunnels</Label>
+                  <Select value={kind} disabled={storeSaving === connection.id} onValueChange={(value: LightfunnelsSourceKind) => {
+                    setSourceKinds(previous => ({ ...previous, [connection.id]: value }));
+                    const nextKey = `${connection.id}:${value}`;
+                    if (!remoteSources[nextKey] && !sourcesLoading[nextKey]) void loadLightfunnelsSources(connection.id, value);
+                  }}>
+                    <SelectTrigger aria-label="Source Lightfunnels"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="store">Boutique</SelectItem>
+                      <SelectItem value="funnel">Funnel (sans boutique)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Button variant="outline" size="sm" disabled={sourcesLoading[key]} onClick={() => loadLightfunnelsSources(connection.id, kind)}>
+                    {sourcesLoading[key] ? "Chargement…" : kind === "funnel" ? "Afficher les funnels" : "Afficher les boutiques"}
+                  </Button>
+                  {storeErrors[key] && (
+                    <p role="alert" className="text-xs text-destructive">{storeErrors[key]}</p>
+                  )}
+                  {sources.length > 0 && (
+                    <>
+                      <Select value={selectedRemotes[key] || ""} onValueChange={value => setSelectedRemotes(p => ({...p,[key]:value}))}>
+                        <SelectTrigger><SelectValue placeholder={kind === "funnel" ? "Sélectionner un funnel" : "Sélectionner une boutique"} /></SelectTrigger>
+                        <SelectContent>
+                          {sources.map(remote => (
+                            <SelectItem key={remote.id} value={remote.id}>{remote.name}{remote.domain ? " — " + remote.domain : ""}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Button size="sm" disabled={!selectedRemotes[key] || storeSaving === connection.id} onClick={() => chooseLightfunnelsSource(connection.id, kind)}>
+                        {storeSaving === connection.id ? "Activation..." : kind === "funnel" ? "Activer ce funnel" : "Activer cette boutique"}
+                      </Button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
       <p className="text-xs text-muted-foreground">Les tokens sont conservés côté serveur. Les Webhooks sont vérifiés avec HMAC-SHA256. Aucun webhook non signé n'est accepté.</p>
     </div>
