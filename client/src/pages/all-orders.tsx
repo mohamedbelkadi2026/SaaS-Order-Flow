@@ -243,6 +243,7 @@ export default function AllOrders() {
 
   const [filters, setFilters] = useState({
     status: '',
+    productId: '',
     agentId: '',
     city: '',
     source: '',
@@ -570,10 +571,10 @@ export default function AllOrders() {
   };
 
   const resetFilters = () => {
-    setFilters(f => ({ ...f, status: '', agentId: '', source: '', utmSource: '', utmCampaign: '', dateFrom: '', dateTo: '', search: '', page: 1 }));
+    setFilters(f => ({ ...f, status: '', productId: '', agentId: '', source: '', utmSource: '', utmCampaign: '', dateFrom: '', dateTo: '', search: '', page: 1 }));
   };
 
-  const hasActiveFilters = !!(filters.status || filters.agentId || filters.source || filters.utmSource || filters.utmCampaign || filters.dateFrom || filters.dateTo || filters.search);
+  const hasActiveFilters = !!(filters.productId || filters.status || filters.agentId || filters.source || filters.utmSource || filters.utmCampaign || filters.dateFrom || filters.dateTo || filters.search);
 
   const visibleCount = visibleCols.length;
   const colSpanTotal = visibleCount + 1;
@@ -726,6 +727,21 @@ export default function AllOrders() {
                 <SelectItem value="all">Tous les agents</SelectItem>
                 {agents?.map((a: any) => (
                   <SelectItem key={a.id} value={a.id.toString()}>{a.username}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="flex flex-col shrink-0">
+            <span id="all-product-label" className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground mb-1 ml-0.5">Produit</span>
+            <Select value={filters.productId || 'all'} onValueChange={(v) => updateFilter('productId', v === 'all' ? '' : v)}>
+              <SelectTrigger aria-labelledby="all-product-label" className="h-9 text-xs bg-background border-border/60 w-[160px]" data-testid="all-filter-product">
+                <SelectValue placeholder="Tous les Produits" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Tous les Produits</SelectItem>
+                {filterOptions?.products?.map((product: { id: number; name: string }) => (
+                  <SelectItem key={product.id} value={String(product.id)}>{product.name}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
