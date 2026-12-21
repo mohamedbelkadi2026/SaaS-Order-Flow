@@ -104,9 +104,9 @@ export default function AutomationPage() {
       </div>
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6">
+        <WhatsAppSendingControls showConnection={tab === "whatsapp"} />
         {tab === "dashboard" && <AiConfirmationDashboard />}
         {tab === "retargeting" && <RetargetingTab />}
-        {tab === "whatsapp" && <WhatsappTab />}
         {tab === "waProducts" && <WhatsappProductsTab />}
         {tab === "messages" && <MetaWhatsappInbox onConnect={() => setTab("whatsapp")} />}
       </div>
@@ -1460,7 +1460,7 @@ function WhatsAppAutomationSettings() {
   );
 }
 
-function WhatsappTab() {
+function WhatsAppSendingControls({ showConnection }: { showConnection: boolean }) {
   const { toast } = useToast();
 
   /* ── Auto-send settings ─────────────────────────────────────── */
@@ -1523,7 +1523,7 @@ function WhatsappTab() {
           { key: 'recoveryMessages', label: 'Messages de récupération (paniers abandonnés)', icon: <MessageCircle className="w-3.5 h-3.5" /> },
           { key: 'marketingAuto',   label: 'Campagnes marketing automatiques', icon: <Megaphone className="w-3.5 h-3.5" /> },
         ] as { key: keyof typeof autoSettings; label: string; icon: React.ReactNode }[]
-      ).map(({ key, label, icon }) => {
+      ).filter(({ key }) => showConnection || key === 'aiConfirmation').map(({ key, label, icon }) => {
         const on = autoSettings[key];
         return (
           <button
@@ -1542,6 +1542,7 @@ function WhatsappTab() {
           >
             <span className={cn("shrink-0", on ? "text-green-600" : "text-zinc-400")}>{icon}</span>
             <span className="flex-1 text-xs font-medium text-zinc-700">{label}</span>
+            <span className="text-xs text-zinc-600">{settingsLoading || settingsLoadError ? "—" : on ? "Activé" : "Désactivé"}</span>
             <span
               className={cn(
                 "shrink-0 w-9 h-5 rounded-full relative transition-colors",
@@ -1560,6 +1561,8 @@ function WhatsappTab() {
       })}
     </div>
   );
+
+  if (!showConnection) return <div className="mb-4">{ControlPanel}</div>;
 
   return (
     <div className="max-w-3xl mx-auto space-y-4">
