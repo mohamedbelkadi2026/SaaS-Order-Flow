@@ -7361,7 +7361,7 @@ export async function registerRoutes(
         .where(eq(storeIntegrations.id, integration.id));
 
       const firstProductId = orderItemsToCreate.find(i => i.productId)?.productId ?? undefined;
-      const nextAgentId = await storage.getNextAgent(storeId, integration.magasinId, firstProductId, customerCity);
+      const nextAgentId = await storage.getNextAgent(storeId, resolvedMagasinId, firstProductId, customerCity);
       if (nextAgentId) await storage.assignOrder(order.id, nextAgentId);
       await storage.incrementMonthlyOrders(storeId);
       await storage.createIntegrationLog({ storeId, integrationId: integration.id, provider: "youcan", action: "order_synced", status: "success", message: `Commande YouCan YC-${orderRef} importée` });
