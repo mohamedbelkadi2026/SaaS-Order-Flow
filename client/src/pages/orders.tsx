@@ -1712,18 +1712,6 @@ export default function Orders() {
     />
   );
 
-  if (isLoading && !data) {
-    return (
-      <div className="space-y-3 animate-pulse" data-testid="orders-loading-skeleton">
-        <div className="h-8 bg-muted rounded-lg w-48" />
-        <div className="h-10 bg-muted rounded-xl w-full" />
-        {[...Array(8)].map((_, i) => (
-          <div key={i} className="h-14 bg-muted rounded-xl w-full" />
-        ))}
-      </div>
-    );
-  }
-
   if (isError && !data) {
     return (
       <div className="flex flex-col items-center justify-center gap-4 py-20 text-center" data-testid="orders-error-panel">
