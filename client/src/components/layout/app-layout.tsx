@@ -610,7 +610,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   }, [isAgent, agentSpecialty, isMediaBuyer]);
 
   /* ── Sidebar JSX ──────────────────────────────────────────────── */
-  const SidebarContent = ({ onClose }: { onClose?: () => void }) => (
+  const renderSidebar = (onClose?: () => void) => (
     <div
       className="flex flex-col h-full w-64 overflow-hidden"
       style={{ background: 'hsl(220 72% 38%)', color: '#fff' }}
@@ -916,7 +916,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
       {/* Desktop sidebar — sticky */}
       <aside className="hidden lg:flex h-screen sticky top-0 shrink-0 z-30 shadow-xl">
-        <SidebarContent />
+        {renderSidebar()}
       </aside>
 
       {/* Mobile drawer overlay */}
@@ -929,7 +929,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           />
           {/* Drawer */}
           <aside className="relative z-50 h-full shadow-2xl" style={{ width: 260 }}>
-            <SidebarContent onClose={() => setMobileOpen(false)} />
+            {renderSidebar(() => setMobileOpen(false))}
           </aside>
         </div>
       )}
