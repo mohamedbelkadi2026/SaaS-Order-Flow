@@ -56,10 +56,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return res.json();
     },
     staleTime: 30000,
-    retry: false,
+    retry: (attempt, error) => attempt < 2 && error instanceof TypeError,
+    retryDelay: 1000,
   });
 
   const loginMutation = useMutation({
+    networkMode: "always",
+    retry: (attempt, error) => attempt === 0 && navigator.onLine && error instanceof TypeError,
+    retryDelay: 1000,
     mutationFn: async ({ email, password }: { email: string; password: string }) => {
       const res = await apiRequest("POST", "/api/auth/login", { email, password });
       return res.json();
@@ -75,7 +79,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.location.replace(needsEmailVerification ? "/verify-email" : "/");
     },
     onError: (err: Error) => {
-      toast({ title: "Erreur de connexion", description: err.message.replace(/^\d+:\s*/, ''), variant: "destructive" });
+      const description = err instanceof TypeError
+        ? "Impossible de joindre TajerGrow. Vérifiez votre connexion puis réessayez."
+        : err.message.replace(/^\d+:\s*/, '');
+      toast({ title: "Erreur de connexion", description, variant: "destructive" });
     },
   });
 
