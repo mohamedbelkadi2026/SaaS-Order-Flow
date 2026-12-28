@@ -23,6 +23,7 @@ import { z } from "zod";
 import { createHmac, createHash, randomBytes } from "crypto";
 import { requireAuth, requireAdmin, requireActiveSubscription, hashPassword, comparePasswords } from "./auth";
 import { db, pool } from "./db";
+import { resolveStockSkuItems } from "./services/stock-sku-resolution";
 import { encrypt, decrypt } from "./crypto";
 import { getValidAccessToken } from "./cron/sync-gsheets";
 import { casablancaTomorrow, countConfirmeReporte } from "./utils/casablanca-time";
@@ -7053,99 +7054,10 @@ export async function registerRoutes(
     }
   });
 
-  // ─── YouCan OAuth webhook — order.create (signed with YOUCAN_CLIENT_SECRET) ──
-  app.post("/api/webhooks/youcan/order/:webhookKey", async (req: any, res: any) => {
-    // Lock this external order across Railway instances (not just in-process).
-    // Held until processing finishes so concurrent deliveries cannot both
-    // pass the SELECT-based duplicate guard and create separate orders.
-    let decboxLockClient: Awaited<ReturnType<typeof pool.connect>> | null = null;
-    let decboxLockId: string | null = null;
-    try {
-      const { webhookKey } = req.params;
-      const integrationRows = await db.select().from(storeIntegrations)
-        .where(and(eq(storeIntegrations.webhookKey, webhookKey), eq(storeIntegrations.provider, "youcan")))
-        .limit(1);
-      let integration = integrationRows[0];
-
-      // Backward compatibility for the decbox YouCan store whose legacy
-      // subscriptions still use the old shared webhook URLs. This must NOT
-      // change routing for any existing, correctly configured integration.
-      // Production diagnostics confirmed integration 86 for account 91 belongs to decbox via signed-in GET /me.
-      if (!integration || !integration.oauthAccessToken || integration.isActive !== 1) {
-        const raw = (req as any).webhookRawBody as Buffer | undefined;
-        const signature = req.headers["x-youcan-signature"] as string | undefined;
-        const secret = process.env.YOUCAN_CLIENT_SECRET;
-        // Unlike the normal key-specific handler, legacy recovery requires
-        // a valid YouCan HMAC; never accept unsigned payloads here.
-        if (!raw || !signature || !secret) {
-          console.warn("[YOUCAN-WEBHOOK] Unknown key without verified signature");
-          return res.status(404).json({ message: "Unknown or unconfigured YouCan webhook" });
-        }
-        const expected = createHmac("sha256", secret).update(raw).digest("hex");
-        if (signature !== expected) {
-          console.warn("[YOUCAN-WEBHOOK] Unknown key with invalid signature");
-          return res.status(401).json({ message: "Invalid signature" });
-        }
-        const claimedShopId = String((req.body as any)?.data?.store_id ?? (req.body as any)?.store_id ?? "").trim();
-        if (claimedShopId !== "618e30e3-3a67-41aa-83c2-e47eadb614d0") {
-          return res.status(404).json({ message: "Unknown or unconfigured YouCan webhook" });
-        }
-        // Resolve only the explicitly identified integration: never guess
-        // from the first YouCan connection or match another merchant's shop.
-        const [legacyIntegration] = await db.select().from(storeIntegrations)
-          .where(and(eq(storeIntegrations.id, 86), eq(storeIntegrations.storeId, 91), eq(storeIntegrations.provider, "youcan"), eq(storeIntegrations.isActive, 1)))
-          .limit(1);
-        if (!legacyIntegration) {
-          console.warn("[YOUCAN-WEBHOOK] Decbox connection not active");
-          return res.status(404).json({ message: "Decbox YouCan connection not available" });
-        }
-        // Reject an explicitly different stored identity. Null/missing
-        // credentials are expected for old integrations created before
-        // reliable shop identification became available.
-        let identity: any = {};
-        try { identity = JSON.parse(legacyIntegration.credentials || "{}"); } catch {}
-        const storedShopId = String(identity.youcanShopId || "").trim();
-        const storedDomain = String(identity.youcanShopDomain || "").trim().toLowerCase()
-          .replace(/^https?:\/\//, "").replace(/\/$/, "");
-        if ((storedShopId && storedShopId !== claimedShopId)
-          || (storedDomain && storedDomain !== "decbox.youcan.store")) {
-          console.warn("[YOUCAN-WEBHOOK] Decbox identity conflicts with decbox integration");
-          return res.status(404).json({ message: "YouCan connection identity mismatch" });
-        }
-        integration = legacyIntegration;
-        console.info("[YOUCAN-WEBHOOK] Recovered decbox delivery through decbox integration", { integrationId: integration.id });
-      }
-
-      // Use webhookRawBody captured by global middleware (server/index.ts) before express.json().
-      const rawBody = (req as any).webhookRawBody as Buffer | undefined;
-      const signature = req.headers["x-youcan-signature"] as string | undefined;
-      const clientSecret = process.env.YOUCAN_CLIENT_SECRET!;
-
-      console.log(`[YOUCAN-WEBHOOK] Hit — webhookKey=${webhookKey}, hasSignature=${!!signature}, rawBodyLength=${rawBody?.length}`);
-
-      if (signature) {
-        if (!rawBody) {
-          console.warn("[YOUCAN-WEBHOOK] No raw body captured — cannot verify signature, rejecting");
-          return res.status(401).json({ message: "Invalid signature" });
-        }
-        const expected = createHmac("sha256", clientSecret).update(rawBody).digest("hex");
-        if (expected !== signature) {
-          console.warn(`[YOUCAN-WEBHOOK] Invalid signature — expected=${expected.slice(0, 12)}... received=${signature.slice(0, 12)}... rejecting`);
-          return res.status(401).json({ message: "Invalid signature" });
-        }
-        console.log("[YOUCAN-WEBHOOK] Signature verified OK");
-      } else {
-        console.warn("[YOUCAN-WEBHOOK] No x-youcan-signature header — proceeding without verification");
-      }
-
+  async function importYouCanOrder(integration: typeof storeIntegrations.$inferSelect, payload: any, recover = false) {
       const storeId = integration.storeId;
-      // Accept both flat and data-wrapped YouCan order payloads.
-      const envelope = req.body as any;
-      const payload = envelope?.data && typeof envelope.data === "object" ? envelope.data : envelope;
-      console.log("[YOUCAN-WEBHOOK] Payload parsed — ref:", payload.ref, "id:", payload.id);
       const orderRef = payload.ref || payload.id;
-      if (!orderRef) return res.status(400).json({ message: "Missing order ref" });
-
+      if (!orderRef) throw Object.assign(new Error("Missing order ref"), {status: 400});
       // Resolve magasinId: prefer the one stored on the integration itself,
       // then fall back to checking which magasin has this integration's ID
       // in its linkedPlatforms array (set by the user in the Magasins page).
@@ -7157,12 +7069,9 @@ export async function registerRoutes(
           const ownerId = storeRow[0]?.ownerId;
           if (ownerId) {
             const allMagasins = await storage.getStoresByOwner(ownerId);
-            const linked = allMagasins.find((m: any) => {
-              const platforms: any[] = Array.isArray(m.linkedPlatforms) ? m.linkedPlatforms : [];
-              return platforms.some((p: any) =>
-                String(p) === String(integration.id) || p === "youcan"
-              );
-            });
+            const linked = allMagasins.find((m: any) => Array.isArray(m.linkedPlatforms)
+              && m.linkedPlatforms.some((p: unknown) => String(p) === String(integration.id)))
+              ?? (allMagasins.length === 1 && allMagasins[0].linkedPlatforms?.includes("youcan") ? allMagasins[0] : undefined);
             if (linked) {
               resolvedMagasinId = linked.id;
               console.log(`[YOUCAN-WEBHOOK] Resolved magasinId=${linked.id} ("${linked.name}") from linkedPlatforms`);
@@ -7173,62 +7082,39 @@ export async function registerRoutes(
         }
       }
 
-      // Decbox has order refs that collide with older YouCan shops in the
-      // same SaaS account (for example YC-110). Use the provider's immutable
-      // order UUID for this verified shop. The name is stable across retries,
-      // and legacy orders from other shops are never mistaken for duplicates.
-      // OUBAHA in the same account also reuses historical order refs
-      // (451 was already imported in October). Scope its new OAuth connection
-      // by provider order UUID, using the same retry lock as Decbox.
-      const isVerifiedDecbox = storeId === 91 && integration.id === 86
-        && String(payload.store_id || "").trim() === "618e30e3-3a67-41aa-83c2-e47eadb614d0";
-      const isOubaha = storeId === 91
-        && String(integration.connectionName || "").trim().toLowerCase() === "oubaha";
-      const useExternalOrderId = isVerifiedDecbox || isOubaha;
-      const externalOrderId = String(payload.id || "").trim();
-      if (useExternalOrderId && !/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(externalOrderId)) {
-        return res.status(400).json({ message: "Missing valid YouCan order ID" });
+      const baseNumber = `YC-${orderRef}`;
+      const uuid = String(payload.id || "").trim();
+      const qualifiedNumber = uuid ? `${baseNumber}-${uuid}` : `${baseNumber}-shop-${integration.id}`;
+      const candidates = await db.select({ id: orders.id, number: orders.orderNumber, integrationId: orders.integrationId, magasinId: orders.magasinId, phone: orders.customerPhone })
+        .from(orders).where(and(eq(orders.storeId, storeId), eq(orders.source, "youcan"),
+          inArray(orders.orderNumber, [baseNumber, qualifiedNumber])));
+      // These two reconnected shops historically reused refs within the same merchant.
+      const uuidOnly = storeId === 91 && (integration.id === 86 || integration.connectionName?.trim().toLowerCase() === "oubaha");
+      const same = candidates.find(row => row.number === qualifiedNumber || (!uuidOnly && (row.integrationId === integration.id
+        || (row.integrationId == null && resolvedMagasinId != null && row.magasinId === resolvedMagasinId))));
+      if (same) return { orderId: same.id, duplicate: true };
+      const phone = String(payload.customer?.phone || payload.shipping_address?.phone || "").replace(/\D/g, "").slice(-9);
+      if (recover && !uuidOnly && phone.length === 9 && candidates.some(row => row.integrationId == null && row.magasinId == null && row.phone?.replace(/\D/g, "").endsWith(phone))) {
+        throw new Error("Référence historique sans boutique à vérifier : " + baseNumber);
       }
-      const youcanOrderNumber = useExternalOrderId
-        ? `YC-${orderRef}-${externalOrderId}`
-        : `YC-${orderRef}`;
-      // A per-process mutex is insufficient: Railway may serve concurrent
-      // webhooks from independent instances. Use a PostgreSQL session advisory
-      // lock keyed by SaaS account + immutable YouCan order UUID.
-      // Non-blocking acquisition asks YouCan to retry concurrent deliveries
-      // rather than accepting a second insert or occupying DB pool slots.
-      if (useExternalOrderId) {
-        const digest = createHash("sha256").update(`youcan:${storeId}:${externalOrderId}`).digest("hex");
-        const lockKey = BigInt.asIntN(64, BigInt(`0x${digest.slice(0, 16)}`)).toString();
-        const client = await pool.connect();
-        try {
-          const lockResult = await client.query("SELECT pg_try_advisory_lock($1::bigint) AS acquired", [lockKey]);
-          if (lockResult.rows[0]?.acquired !== true) {
-            client.release();
-            return res.status(503).json({ message: "YouCan order is being processed; retry delivery" });
-          }
-        } catch (lockError) {
-          client.release();
-          throw lockError;
-        }
-        decboxLockClient = client;
-        decboxLockId = lockKey;
+      if (recover && (!payload.customer?.phone || !Array.isArray(payload.variants) || !payload.variants.length
+        || payload.is_refunded_by_platform || /cancel|clos|refund/i.test(String(payload.status_object?.slug || payload.status_new || ""))
+        || (payload.shipping_status && !["unfulfilled","pending","0"].includes(String(payload.shipping_status).toLowerCase())))) {
+        throw new Error("Commande à vérifier avant import : " + baseNumber);
       }
-      // Duplicate check: use an immutable provider ID for the affected shop.
-      const existingOrder = await storage.getOrderByNumber(storeId, youcanOrderNumber);
-      if (existingOrder) return res.json({ success: true, orderId: existingOrder.id, duplicate: true });
+      const youcanOrderNumber = qualifiedNumber;
 
       // Paywall check
       const paywallCheck = await storage.checkPaywall(storeId);
-      if (paywallCheck.isBlocked) return res.status(402).json({ message: paywallCheck.reason === "expired" ? "Subscription expired" : "Order limit reached" });
+      if (paywallCheck.isBlocked) throw Object.assign(new Error(paywallCheck.reason === "expired" ? "Subscription expired" : "Order limit reached"), { status: 402 });
 
       const customerName = [payload.customer?.first_name, payload.customer?.last_name].filter(Boolean).join(" ") || payload.customer?.full_name || "Client YouCan";
       const customerPhone = payload.customer?.phone || payload.shipping_address?.phone || "";
-      let customerCity = payload.shipping_address?.city || "";
-      let customerAddress = payload.shipping_address?.address || "";
+      let customerCity = payload.shipping_address?.city || payload.customer?.city || "";
+      let customerAddress = payload.shipping_address?.address || payload.shipping?.address?.address || payload.customer?.location || payload.customer?.region || "";
 
       // Re-fetch full order — webhook payload is partial; real address is in customer.city/region/location.
-      const accessToken = await refreshYouCanToken(integration);
+      const accessToken = recover ? null : await refreshYouCanToken(integration);
       if (accessToken && payload.id) {
         try {
           // include variants + items to capture chosen variant labels alongside address
@@ -7336,7 +7222,13 @@ export async function registerRoutes(
       // Only confirmed color/size choices → "Infos supplémentaires" (never SKU codes or offer text)
       const variantDetails = confirmedVariantLabels.join(' | ') || null;
 
-      const order = await storage.createOrder({
+      const resolvedItems = await resolveStockSkuItems(db, storeId, orderItemsToCreate);
+      if (!customerCity && customerAddress) customerCity = await storage.guessCityFromAddress(storeId, customerAddress) || "";
+      const inserted = await db.transaction(async tx => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${"youcan:" + storeId + ":" + youcanOrderNumber}, 0))`);
+        const [prior] = await tx.select({id: orders.id}).from(orders).where(and(eq(orders.storeId,storeId), eq(orders.orderNumber,youcanOrderNumber))).limit(1);
+        if (prior) return {id: prior.id, duplicate: true};
+        const [saved] = await tx.insert(orders).values({
         storeId,
         magasinId: resolvedMagasinId,
         integrationId: integration.id,
@@ -7354,12 +7246,14 @@ export async function registerRoutes(
         rawProductName,
         rawQuantity,
         variantDetails,
-      } as any, orderItemsToCreate);
-
-      await db.update(storeIntegrations)
-        .set({ ordersCount: (integration.ordersCount || 0) + 1 })
-        .where(eq(storeIntegrations.id, integration.id));
-
+        ...(recover ? {createdAt: new Date(payload.created_at)} : {}),
+        }).returning({id: orders.id});
+        if (resolvedItems.length) await tx.insert(orderItems).values(resolvedItems.map(item => ({...item, orderId: saved.id})));
+        await tx.update(storeIntegrations).set({ordersCount: sql`coalesce(${storeIntegrations.ordersCount}, 0) + 1`}).where(eq(storeIntegrations.id,integration.id));
+        return {id: saved.id, duplicate: false};
+      });
+      if (inserted.duplicate) return {orderId: inserted.id, duplicate: true};
+      const order = inserted;
       const firstProductId = orderItemsToCreate.find(i => i.productId)?.productId ?? undefined;
       const nextAgentId = await storage.getNextAgent(storeId, resolvedMagasinId, firstProductId, customerCity);
       if (nextAgentId) await storage.assignOrder(order.id, nextAgentId);
@@ -7370,26 +7264,132 @@ export async function registerRoutes(
       notifyNewOrder({ id: order.id, storeId, assignedToId: nextAgentId ?? null, customerName, customerCity: customerCity ?? null, totalPrice: order.totalPrice || 0 });
       broadcastToStore(storeId, "new_order", { id: order.id, orderNumber: youcanOrderNumber });
 
-      res.json({ success: true, orderId: order.id });
+      if (!recover) triggerAIForNewOrder(storeId, order.id, customerPhone, customerName, firstProductId)
+        .catch(err => console.error("[AI] YouCan trigger failed", err.message));
+      return {orderId: order.id, duplicate: false};
+  }
 
-      triggerAIForNewOrder(storeId, order.id, customerPhone, customerName, firstProductId)
-        .catch(err => console.error(`[AI] YouCan trigger failed for order ${order.id}:`, err.message));
-    } catch (err: any) {
-      console.error("[YOUCAN-WEBHOOK] Error:", err);
-      res.status(500).json({ success: false, message: "Processing failed" });
-    } finally {
-      if (decboxLockClient && decboxLockId !== null) {
-        try {
-          await decboxLockClient.query("SELECT pg_advisory_unlock($1::bigint)", [decboxLockId]);
-        } catch (unlockError: any) {
-          // Discard connection if its lock state cannot be confirmed.
-          console.error("[YOUCAN-WEBHOOK] Could not release Decbox idempotency lock", unlockError?.message);
-          decboxLockClient.release(true);
-          decboxLockClient = null;
+  // ─── YouCan OAuth webhook — order.create (signed with YOUCAN_CLIENT_SECRET) ──
+  app.post("/api/webhooks/youcan/order/:webhookKey", async (req: any, res: any) => {
+    try {
+      const { webhookKey } = req.params;
+      const integrationRows = await db.select().from(storeIntegrations)
+        .where(and(eq(storeIntegrations.webhookKey, webhookKey), eq(storeIntegrations.provider, "youcan")))
+        .limit(1);
+      let integration = integrationRows[0];
+
+      // Backward compatibility for the decbox YouCan store whose legacy
+      // subscriptions still use the old shared webhook URLs. This must NOT
+      // change routing for any existing, correctly configured integration.
+      // Production diagnostics confirmed integration 86 for account 91 belongs to decbox via signed-in GET /me.
+      if (!integration || !integration.oauthAccessToken || integration.isActive !== 1) {
+        const raw = (req as any).webhookRawBody as Buffer | undefined;
+        const signature = req.headers["x-youcan-signature"] as string | undefined;
+        const secret = process.env.YOUCAN_CLIENT_SECRET;
+        // Unlike the normal key-specific handler, legacy recovery requires
+        // a valid YouCan HMAC; never accept unsigned payloads here.
+        if (!raw || !signature || !secret) {
+          console.warn("[YOUCAN-WEBHOOK] Unknown key without verified signature");
+          return res.status(404).json({ message: "Unknown or unconfigured YouCan webhook" });
         }
-        if (decboxLockClient) decboxLockClient.release();
+        const expected = createHmac("sha256", secret).update(raw).digest("hex");
+        if (signature !== expected) {
+          console.warn("[YOUCAN-WEBHOOK] Unknown key with invalid signature");
+          return res.status(401).json({ message: "Invalid signature" });
+        }
+        const claimedShopId = String((req.body as any)?.data?.store_id ?? (req.body as any)?.store_id ?? "").trim();
+        if (claimedShopId !== "618e30e3-3a67-41aa-83c2-e47eadb614d0") {
+          return res.status(404).json({ message: "Unknown or unconfigured YouCan webhook" });
+        }
+        // Resolve only the explicitly identified integration: never guess
+        // from the first YouCan connection or match another merchant's shop.
+        const [legacyIntegration] = await db.select().from(storeIntegrations)
+          .where(and(eq(storeIntegrations.id, 86), eq(storeIntegrations.storeId, 91), eq(storeIntegrations.provider, "youcan"), eq(storeIntegrations.isActive, 1)))
+          .limit(1);
+        if (!legacyIntegration) {
+          console.warn("[YOUCAN-WEBHOOK] Decbox connection not active");
+          return res.status(404).json({ message: "Decbox YouCan connection not available" });
+        }
+        // Reject an explicitly different stored identity. Null/missing
+        // credentials are expected for old integrations created before
+        // reliable shop identification became available.
+        let identity: any = {};
+        try { identity = JSON.parse(legacyIntegration.credentials || "{}"); } catch {}
+        const storedShopId = String(identity.youcanShopId || "").trim();
+        const storedDomain = String(identity.youcanShopDomain || "").trim().toLowerCase()
+          .replace(/^https?:\/\//, "").replace(/\/$/, "");
+        if ((storedShopId && storedShopId !== claimedShopId)
+          || (storedDomain && storedDomain !== "decbox.youcan.store")) {
+          console.warn("[YOUCAN-WEBHOOK] Decbox identity conflicts with decbox integration");
+          return res.status(404).json({ message: "YouCan connection identity mismatch" });
+        }
+        integration = legacyIntegration;
+        console.info("[YOUCAN-WEBHOOK] Recovered decbox delivery through decbox integration", { integrationId: integration.id });
       }
+
+      // Use webhookRawBody captured by global middleware (server/index.ts) before express.json().
+      const rawBody = (req as any).webhookRawBody as Buffer | undefined;
+      const signature = req.headers["x-youcan-signature"] as string | undefined;
+      const clientSecret = process.env.YOUCAN_CLIENT_SECRET!;
+
+      console.log(`[YOUCAN-WEBHOOK] Hit — webhookKey=${webhookKey}, hasSignature=${!!signature}, rawBodyLength=${rawBody?.length}`);
+
+      if (signature) {
+        if (!rawBody) {
+          console.warn("[YOUCAN-WEBHOOK] No raw body captured — cannot verify signature, rejecting");
+          return res.status(401).json({ message: "Invalid signature" });
+        }
+        const expected = createHmac("sha256", clientSecret).update(rawBody).digest("hex");
+        if (expected !== signature) {
+          console.warn(`[YOUCAN-WEBHOOK] Invalid signature — expected=${expected.slice(0, 12)}... received=${signature.slice(0, 12)}... rejecting`);
+          return res.status(401).json({ message: "Invalid signature" });
+        }
+        console.log("[YOUCAN-WEBHOOK] Signature verified OK");
+      } else {
+        console.warn("[YOUCAN-WEBHOOK] No x-youcan-signature header — proceeding without verification");
+      }
+
+      const envelope = req.body;
+      const payload = envelope?.data && typeof envelope.data === "object" ? envelope.data : envelope;
+      const result = await importYouCanOrder(integration, payload);
+      res.json({success:true, ...result});
+    } catch (err: any) {
+      console.error("[YOUCAN-WEBHOOK] Import failed:", err.message);
+      res.status(err.status || 500).json({success:false, message:"Processing failed"});
     }
+  });
+
+  app.post("/api/integrations/youcan/:id/reconcile", requireAuth, requireAdmin, async (req: any,res) => {
+    const {day, page} = req.body;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isSafeInteger(page) || page < 1) return res.status(400).json({message:"Date ou page invalide"});
+    try {
+      const [integration] = await db.select().from(storeIntegrations).where(and(eq(storeIntegrations.id,Number(req.params.id)),eq(storeIntegrations.storeId,req.user.storeId),eq(storeIntegrations.provider,"youcan"),eq(storeIntegrations.isActive,1))).limit(1);
+      if (!integration) return res.status(404).json({message:"Connexion YouCan inactive"});
+      const token = await refreshYouCanToken(integration);
+      if (!token) return res.status(400).json({message:"Reconnectez cette boutique YouCan"});
+      const response = await fetch("https://api.youcan.shop/orders?sort_field=created_at&sort_order=desc&include=customer,variants,shipping&limit=25&page="+page, {headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(20000)});
+      if (!response.ok) return res.status(502).json({message:"YouCan a répondu HTTP "+response.status});
+      const list = await response.json() as any;
+      if (!Array.isArray(list.data)) throw new Error("Liste YouCan illisible");
+      let added=0, existing=0, older=false;
+      const review:string[]=[];
+      const dates = new Intl.DateTimeFormat("sv-SE",{timeZone:"Africa/Casablanca"});
+      for (const item of list.data) {
+        const date=dates.format(new Date(item.created_at));
+        if (date < day) older=true;
+        if (date !== day) continue;
+        try {
+          const result=await importYouCanOrder(integration,item,true);
+          if (result.duplicate) existing++; else added++;
+        } catch (err:any) {
+          if (err.status === 402) throw err;
+          review.push(String(item.ref));
+          console.warn("[YOUCAN-RECONCILE]",integration.id,item.ref,err.message);
+        }
+      }
+      const pages=list.meta?.pagination?.total_pages;
+      res.json({added,existing,review,next:!older && list.data.length && (pages != null ? page < Number(pages) : list.data.length === 25) ? page+1 : null});
+    } catch(err:any) { res.status(err.status || 502).json({message:err.message || "Récupération impossible"}); }
   });
 
   // Universal webhook via token URL: POST /api/webhooks/:provider/order/:webhookKey
