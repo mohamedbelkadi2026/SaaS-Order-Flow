@@ -939,6 +939,34 @@ function YouCanTab() {
     toast({ title: "Boutique YouCan déconnectée" });
   };
 
+  const [syncDay, setSyncDay] = useState(() => new Intl.DateTimeFormat("sv-SE", {timeZone:"Africa/Casablanca"}).format(new Date()));
+  const [syncing, setSyncing] = useState<number | null>(null);
+  const [syncResult, setSyncResult] = useState("");
+  async function recoverOrders(id: number, name: string) {
+    setSyncing(id);
+    let added = 0, existing = 0;
+    const review: string[] = [];
+    try {
+      let page: number | null = 1;
+      while (page !== null) {
+        setSyncResult(`${name} · Page ${page} · ${added} récupérées`);
+        const response = await fetch(`/api/integrations/youcan/${id}/reconcile`, {
+          method:"POST", credentials:"include", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({day:syncDay,page}),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || "YouCan indisponible");
+        added += result.added;
+        existing += result.existing;
+        review.push(...result.review);
+        page = result.next;
+      }
+      setSyncResult(`${name} · ${syncDay} · ${added} récupérées · ${existing} déjà présentes${review.length ? " · À vérifier : " + review.join(", ") : ""}`);
+      await refetch();
+    } catch (err:any) {
+      setSyncResult(`${name} · ${added} récupérées · Synchronisation interrompue : ${err.message}`);
+    } finally { setSyncing(null); }
+  }
   const [checkingYouCanId, setCheckingYouCanId] = useState<number | null>(null);
   const checkYouCanConnection = async (integrationId: number) => {
     setCheckingYouCanId(integrationId);
@@ -999,11 +1027,15 @@ function YouCanTab() {
         </div>
       </div>
 
+      {stores.length > 0 && <label className="block text-sm">Date des commandes à récupérer
+        <input type="date" value={syncDay} disabled={syncing !== null} onChange={e => setSyncDay(e.target.value)} className="ml-2 rounded border px-2 py-1" />
+      </label>}
+      {syncResult && <p role="status" className="text-sm">{syncResult}</p>}
       {/* Connected stores list */}
       {stores.length > 0 && (
         <div className="space-y-3">
           {stores.map((store: any, i: number) => (
-            <div key={store.id ?? i} className="bg-white dark:bg-card rounded-xl border border-green-200 p-4 flex items-center justify-between gap-3">
+            <div key={store.id ?? i} className="bg-white dark:bg-card rounded-xl border border-green-200 p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <span className="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0" />
                 <div className="min-w-0">
@@ -1011,7 +1043,8 @@ function YouCanTab() {
                   <p className="text-xs text-muted-foreground">{store.ordersCount ?? 0} commande(s) synchronisée(s)</p>
                 </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" size="sm" disabled={syncing !== null || !syncDay || !store.id} onClick={() => recoverOrders(store.id,store.connectionName || "YouCan")}>Récupérer les commandes</Button>
               <Button variant="outline" size="sm"
                 disabled={!store.id || checkingYouCanId === store.id}
                 onClick={() => checkYouCanConnection(store.id)}>
