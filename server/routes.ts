@@ -1,4 +1,4 @@
-import { getLivcashCities, livcashCityOptions, refreshLivcashCities } from './integrations/livcash-cities';
+import { getLivcashCities, livcashCityOptions, livcashDeliveryFee, refreshLivcashCities } from './integrations/livcash-cities';
 import { checkoutWhatsAppConsent, webhookWhatsAppConsent } from "./whatsapp-checkout-consent";
 import { withMetaSender } from './meta-sender-context';
 import { shippingAccountMatches } from "./services/carriers/account-scope";
@@ -2929,7 +2929,7 @@ export async function registerRoutes(
                     storage.updateOrder(order.id, {
                       ...(provider.toLowerCase() === 'livcash' ? {
                       carrierId: Number(orderCreds.id) || null,
-                      shippingCost: outcome.value.deliveryFee,
+                      shippingCost: outcome.value.deliveryFee ?? livcashDeliveryFee(resolvedCity || order.customerCity || ''),
                     } : {}),
                       shippingProvider: provider,
                       carrierName:      provider,
@@ -2957,7 +2957,7 @@ export async function registerRoutes(
                   console.warn(`[SHIPPING-LOG]: ⚠️ Order #${ref} — accepted by ${provider} but no tracking returned. Moving to Attente De Ramassage (not leaving in Confirmé).`);
                   allDbUpdates.push(
                     storage.updateOrder(order.id, {
-                      ...(provider.toLowerCase() === 'livcash' ? {carrierId:Number(orderCreds.id) || null} : {}),
+                      ...(provider.toLowerCase() === 'livcash' ? {carrierId:Number(orderCreds.id) || null, shippingCost: outcome.value.deliveryFee ?? livcashDeliveryFee(resolvedCity || order.customerCity || '')} : {}),
                       shippingProvider: provider,
                       carrierName:      provider,
                       status:           'Attente De Ramassage',
@@ -2987,7 +2987,7 @@ export async function registerRoutes(
                   storage.updateOrder(order.id, {
                     trackNumber:      trackingNumber,
                     labelLink:        labelUrl ?? null,
-                    ...(provider.toLowerCase() === 'livcash' ? {carrierId:Number(orderCreds.id) || null} : {}),
+                    ...(provider.toLowerCase() === 'livcash' ? {carrierId:Number(orderCreds.id) || null, shippingCost: outcome.value.deliveryFee ?? livcashDeliveryFee(resolvedCity || order.customerCity || '')} : {}),
                     shippingProvider: provider,
                     carrierName:      provider,
                     status:           'Attente De Ramassage',
@@ -18184,7 +18184,7 @@ function ensureHeaders(sheet) {
       if (!trackingNumber && shipResult.warning) {
         console.warn(`[SHIPPING-LOG]: ⚠️ Order #${order.orderNumber} accepted by ${provider} without tracking — ${shipResult.warning}`);
         await storage.updateOrder(orderId, {
-          ...(provider.toLowerCase() === 'livcash' ? {carrierId:Number((creds as any).id) || null} : {}),
+          ...(provider.toLowerCase() === 'livcash' ? {carrierId:Number((creds as any).id) || null, shippingCost: shipResult.deliveryFee ?? livcashDeliveryFee(matchedCity || order.customerCity || '')} : {}),
           shippingProvider: provider,
           carrierName:      provider,
           status:           'Attente De Ramassage',
@@ -18217,7 +18217,7 @@ function ensureHeaders(sheet) {
       await storage.updateOrder(orderId, {
         trackNumber:      trackingNumber,
         labelLink:        labelUrl ?? null,
-        ...(provider.toLowerCase() === 'livcash' ? {carrierId:Number((creds as any).id) || null} : {}),
+        ...(provider.toLowerCase() === 'livcash' ? {carrierId:Number((creds as any).id) || null, shippingCost: shipResult.deliveryFee ?? livcashDeliveryFee(matchedCity || order.customerCity || '')} : {}),
         shippingProvider: provider,
         carrierName:      provider,
         status:           'Attente De Ramassage',
